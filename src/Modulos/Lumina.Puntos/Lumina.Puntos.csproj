@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Módulo Puntos: calendario, asesoras, lotes, reglas puras (Dominio/) y el slice ConsultarSaldo. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Lumina.Compartido\Lumina.Compartido.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Lumina.Puntos.Tests" />
+  </ItemGroup>
+</Project>

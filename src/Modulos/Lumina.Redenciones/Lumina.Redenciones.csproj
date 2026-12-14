@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Módulo Redenciones: premios con existencias, redenciones, consumos, idempotencia y el slice Redimir.
+       Depende solo de la API pública del módulo Puntos (reglas de saldo y consumo). -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Lumina.Compartido\Lumina.Compartido.csproj" />
+    <ProjectReference Include="..\Lumina.Puntos\Lumina.Puntos.csproj" />
+  </ItemGroup>
+</Project>
