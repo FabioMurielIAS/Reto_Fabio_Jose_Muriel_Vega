@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -20,4 +21,9 @@ public interface IModulo
     void AgregarServicios(IServiceCollection servicios, IConfiguration configuracion);
 
     void MapearEndpoints(IEndpointRouteBuilder rutas);
+
+    /// <summary>Configuración de modelo que no es de una entidad (secuencias, funciones). Opcional.</summary>
+    void ConfigurarModelo(ModelBuilder modelo)
+    {
+    }
 }

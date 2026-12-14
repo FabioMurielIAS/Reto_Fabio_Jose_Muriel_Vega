@@ -1,6 +1,7 @@
 using System.Reflection;
 using Lumina.Compartido.Modulos;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -14,6 +15,8 @@ namespace Lumina.Redenciones;
 /// </summary>
 public sealed class RedencionesModulo : IModulo
 {
+    public const string SecuenciaRedencion = "redencion_numero_seq";
+
     public string Nombre => "Redenciones";
 
     public Assembly EnsambladoDeDatos => typeof(RedencionesModulo).Assembly;
@@ -27,4 +30,7 @@ public sealed class RedencionesModulo : IModulo
     {
         // POST /api/v1/redenciones se mapea aquí (tarea 5.x).
     }
+
+    public void ConfigurarModelo(ModelBuilder modelo) =>
+        modelo.HasSequence<long>(SecuenciaRedencion).StartsAt(1).IncrementsBy(1);
 }

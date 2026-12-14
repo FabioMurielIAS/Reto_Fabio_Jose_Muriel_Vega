@@ -1,14 +1,10 @@
 using System.Text.Json;
 using Lumina.Api.Infraestructura;
 using Lumina.Compartido.Datos;
-using Lumina.Compartido.Modulos;
-using Lumina.Puntos;
-using Lumina.Redenciones;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Módulos del monolito. Agregar un módulo nuevo = una línea aquí.
-IModulo[] modulos = [new PuntosModulo(), new RedencionesModulo()];
+var modulos = ModulosRegistrados.Todos();
 foreach (var modulo in modulos)
 {
     builder.Services.AddSingleton(modulo);
@@ -29,7 +25,7 @@ builder.Services.AddHealthChecks().AddDbContextCheck<LuminaDbContext>("postgres"
 
 var app = builder.Build();
 
-await app.MigrarBaseDeDatosAsync();
+await app.PrepararBaseDeDatosAsync();
 
 if (app.Environment.IsDevelopment())
 {

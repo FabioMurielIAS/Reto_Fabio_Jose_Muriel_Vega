@@ -7,9 +7,9 @@ namespace Lumina.Api.Tests;
 public sealed class ArranqueTests(PostgresFixture postgres)
 {
     [Fact]
-    public async Task La_api_arranca_migra_y_reporta_la_base_saludable()
+    public async Task La_api_arranca_sobre_una_base_vacia_la_migra_la_siembra_y_reporta_saludable()
     {
-        await using var fabrica = new LuminaApiFactory(postgres.CadenaDeConexion);
+        await using var fabrica = new LuminaApiFactory(await postgres.CrearBaseVaciaAsync());
         using var cliente = fabrica.CreateClient();
 
         var respuesta = await cliente.GetAsync("/health");
