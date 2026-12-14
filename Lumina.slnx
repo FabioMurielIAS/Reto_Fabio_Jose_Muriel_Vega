@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Lumina.Api/Lumina.Api.csproj" />
+    <Project Path="src/Lumina.Compartido/Lumina.Compartido.csproj" />
+    <Project Path="src/Modulos/Lumina.Puntos/Lumina.Puntos.csproj" />
+    <Project Path="src/Modulos/Lumina.Redenciones/Lumina.Redenciones.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Lumina.Api.Tests/Lumina.Api.Tests.csproj" />
+    <Project Path="tests/Lumina.Puntos.Tests/Lumina.Puntos.Tests.csproj" />
+  </Folder>
+</Solution>
