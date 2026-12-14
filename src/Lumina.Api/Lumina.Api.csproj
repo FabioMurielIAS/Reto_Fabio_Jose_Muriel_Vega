@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- Host: compone los módulos, configura HTTP, OpenAPI/Swagger, salud y migraciones. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Lumina.Compartido\Lumina.Compartido.csproj" />
+    <ProjectReference Include="..\Modulos\Lumina.Puntos\Lumina.Puntos.csproj" />
+    <ProjectReference Include="..\Modulos\Lumina.Redenciones\Lumina.Redenciones.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+</Project>
