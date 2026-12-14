@@ -1,0 +1,35 @@
+name: lumina
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: lumina
+      POSTGRES_USER: lumina
+      # Credencial solo de desarrollo local; en otro entorno se inyecta por variable/secreto.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lumina_dev}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lumina -d lumina"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: src/Lumina.Api/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Lumina: "Host=db;Port=5432;Database=lumina;Username=lumina;Password=${POSTGRES_PASSWORD:-lumina_dev}"
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
