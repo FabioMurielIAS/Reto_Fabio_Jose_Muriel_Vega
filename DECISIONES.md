@@ -17,6 +17,7 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: <hora> 
 | S-11 | El id de la redención es legible y secuencial (`RD-000001`). | La pantalla lo muestra como "número de redención" a personas que pueden dictarlo por teléfono. | Usar un UUID. |
 | S-12 | La asesora y el auxiliar se identifican por el token. El cuerpo del POST no lleva asesora. | Nadie puede redimir a nombre de otra persona (Ley 1581 y seguridad). | — |
 | S-13 | El stack aprobado es .NET 10 (SDK 10.0.405), ASP.NET Core, EF Core 10, PostgreSQL 17 en Docker y React en la Parte 2. | Es el stack instalado en la máquina y el del equipo. | Se cambia el adaptador o el lenguaje; las reglas y las specs no cambian. |
+| S-14 | Si la última campaña facturada es la campaña en curso, la asesora se considera activa. | La regla existe para excluir asesoras dormidas, y quien factura hoy no lo está. 4.1 solo trae la "última campaña con pedido facturado", así que no se puede saber si también facturó en las dos últimas cerradas. | Sería inactiva hasta que cierre la campaña en curso. La solución de fondo es guardar el historial de campañas facturadas, no solo la última. Ninguna asesora de los datos cae en este caso. |
 
 ## Decisiones
 
@@ -223,9 +224,82 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: <hora> 
 - **Consecuencias y trade-offs:** hay que declarar la nulabilidad de forma explícita en entidades y DTO.
 - **Dónde se ve:** `Directory.Build.props`.
 
+### D-19 Núcleo funcional: reglas puras sobre registros inmutables, separadas de las entidades de EF
+- **Tema:** patrón
+- **Contexto:** las reglas de negocio (vencimiento, tránsito, consumo, actividad) se usan en el GET, en el POST y en la semilla, y deben probarse sin base de datos.
+- **Alternativas consideradas:**
+  - **DDD con agregados ricos** (`Lote.Consumir()` que muta el estado): encapsula, pero la consistencia real ante 40 tabletas no la dan los objetos en memoria, la dan la transacción y los `UPDATE` condicionales. Además mezcla las reglas con el seguimiento de cambios de EF.
+  - **Lógica dentro del handler:** es rápido, pero queda duplicada entre el GET, el POST y la semilla, y no se prueba sin Docker.
+  - **Funciones puras sobre `record` inmutables** (núcleo funcional, capa imperativa alrededor).
+- **Decisión:** la tercera. `LotePuntos` es una foto inmutable. `CalculoSaldo`, `PlanificadorConsumo`, `ReglasLote` y `ReglaActividad` no tocan la base. El slice proyecta la entidad a la foto y aplica el plan con SQL.
+- **Por qué:** 34 pruebas unitarias en ~100 ms sin Docker, una sola fuente para las reglas, y la concurrencia queda donde se garantiza: en la base.
+- **Consecuencias y trade-offs:** hay que proyectar de entidad a registro (`LoteEntidad.ADominio()`). Las entidades de EF son anémicas a propósito.
+- **Dónde se ve:** `src/Modulos/Lumina.Puntos/Dominio/`, `tests/Lumina.Puntos.Tests/Dominio/`.
+
+### D-20 Tiempo como intervalos semiabiertos: el lote vale hasta el lunes 00:00:00, sin incluirlo
+- **Tema:** diseño
+- **Contexto:** el calendario dice "cierre domingo 23:59", y PostgreSQL guarda microsegundos.
+- **Alternativas consideradas:**
+  - **Guardar "23:59:59.9999999" y comparar con `>`:** Postgres puede redondear a la medianoche siguiente y cambiar el resultado del borde.
+  - **Comparar por fecha (día):** pierde la hora, y el tránsito de 48 h necesita hora exacta.
+  - **Intervalo [inicio, fin exclusivo):** el cierre se muestra como 23:59:59 y la regla compara con el lunes 00:00:00.
+- **Decisión:** la tercera (`Campana.FinExclusivo`, `ReglasLote.Estado`). Además, el calendario se valida al crearse (orden consecutivo, sin huecos, inicio en lunes).
+- **Por qué:** sin huecos ni solapes entre campañas y sin sorpresas de precisión. Los bordes de S-01 y S-02 tienen pruebas.
+- **Consecuencias y trade-offs:** en el código hay dos conceptos, el cierre que se muestra y el fin exclusivo.
+- **Dónde se ve:** `src/Modulos/Lumina.Puntos/Dominio/Campana.cs`, `ReglasLote.cs`.
+
+### D-21 Sin MediatR ni CQRS formal en los slices
+- **Tema:** patrón
+- **Contexto:** los vertical slices suelen ir de la mano con MediatR.
+- **Alternativas consideradas:**
+  - **MediatR:** desacopla el endpoint del handler y facilita comportamientos transversales, pero desde 2025 tiene licencia comercial y para dos handlers es una indirección que no paga.
+  - **CQRS con buses y modelos separados:** el GET y el POST ya están separados por slice.
+  - **El endpoint llama directo a su handler.**
+- **Decisión:** el endpoint de Minimal API llama a su handler. Lo transversal (autenticación, validación) va en filtros y en el pipeline de ASP.NET.
+- **Por qué:** se rastrea con "ir a definición" y no hay dependencia con licencia.
+- **Consecuencias y trade-offs:** si crecieran los comportamientos transversales, se reevaluaría.
+- **Dónde se ve:** `src/Modulos/*/` (slices).
+
+### D-22 Las invariantes críticas también en la base: CHECK, FK entre módulos y triggers
+- **Tema:** datos
+- **Contexto:** ni un error de código puede dejar existencias negativas, lotes en negativo o redenciones modificadas.
+- **Alternativas consideradas:**
+  - **Solo validación en código:** un bug o un script manual lo rompe.
+  - **Restricciones en la base:** `CHECK` (existencias ≥ 0, 0 ≤ restante ≤ puntos), `FK` (consumo → lote, redención → asesora, aunque crucen módulos) y triggers PL/pgSQL que impiden `UPDATE`/`DELETE` en `redencion` y `consumo`.
+- **Decisión:** la segunda, como segunda línea de defensa, además de la validación en el dominio.
+- **Por qué:** la sección 6 exige que no haya doble gasto y el glosario dice que "una redención registrada no se anula ni se modifica". La base lo garantiza aunque falle el código.
+- **Consecuencias y trade-offs:** las FK entre módulos acoplan sus esquemas. Lo acepto porque es un solo despliegue (D-03). Una corrección legítima de una redención tendría que ser un movimiento compensatorio, nunca un `UPDATE`.
+- **Dónde se ve:** `src/Modulos/*/Datos/Configuraciones.cs`, migración `Inicial`, `tests/Lumina.Api.Tests/Datos/DefensasDeBaseTests.cs`.
+
+### D-23 Pruebas aisladas con base plantilla clonada (`CREATE DATABASE … TEMPLATE`)
+- **Tema:** pruebas
+- **Contexto:** cada prueba de integración necesita los datos de 4.1 intactos, y migrar y sembrar en cada prueba es lento.
+- **Alternativas consideradas:**
+  - **Transacción revertida por prueba:** no sirve para probar transacciones ni concurrencia, porque la prueba misma abre transacciones.
+  - **Truncar y volver a sembrar:** es lento y frágil con FK y triggers.
+  - **Respawn:** es una dependencia más.
+  - **Plantilla clonada:** milisegundos por base.
+- **Decisión:** el fixture crea `semilla` una vez (migración + datos de 4.1) y cada prueba clona su propia base.
+- **Por qué:** aislamiento total sin pagar migración y semilla en cada prueba. 13 pruebas de integración en ~2 s.
+- **Consecuencias y trade-offs:** las bases clonadas se acumulan hasta que el contenedor se destruye al final, lo cual es aceptable.
+- **Dónde se ve:** `tests/Lumina.Api.Tests/Infraestructura/PostgresFixture.cs`.
+
+### D-24 Semilla en el host, con las reglas del dominio y pruebas con valores literales
+- **Tema:** datos
+- **Contexto:** los datos de 4.1 cruzan los dos módulos, y las redenciones históricas no dicen de qué lotes salieron.
+- **Alternativas consideradas:**
+  - **Semilla por módulo:** se fragmentaría el orden de carga (las redenciones necesitan lotes y asesoras).
+  - **SQL estático con consumos calculados a mano:** se desincroniza de las reglas.
+  - **Semilla en el host usando el dominio.**
+- **Decisión:** `Semilla.CargarSiVaciaAsync` en el host. Es idempotente, transaccional y usa `ReglasLote` y `PlanificadorConsumo` (S-05).
+- **Por qué:** una sola fuente de reglas. Para que la semilla no se valide a sí misma, las pruebas verifican valores literales (L-1 = 200, RD-000001/000002, 7.470 puntos).
+- **Consecuencias y trade-offs:** la semilla corre al arrancar si la base está vacía. En producción real los datos vendrían de los sistemas de facturación.
+- **Dónde se ve:** `src/Lumina.Api/Infraestructura/Semilla.cs`, `tests/Lumina.Api.Tests/Datos/DatosInicialesTests.cs`.
+
 ## Lo que dejé fuera y por qué
 - **Un DbContext por módulo:** ver D-06; la transacción de la redención es una sola.
 - **Endpoints extra (login, catálogo):** el enunciado limita a dos. Los tokens de sesión simulada se emitirán con una herramienta de línea de comandos.
+- **Patrón Repository sobre EF:** pendiente de decisión del equipo; por ahora los slices usan el DbContext directamente.
 
 ## Si tuviera más tiempo
 - Aplicar las migraciones como paso de despliegue (EF migration bundle) en vez de al arrancar (D-09).
