@@ -1,0 +1,232 @@
+# Registro de decisiones — DS-FS-20261119-ohe7
+Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: <hora> · Fin: <hora>
+
+## Supuestos
+| # | Supuesto | Por qué lo asumí | Qué cambiaría si es falso |
+|---|---|---|---|
+| S-01 | Un lote vence al final del minuto de cierre: es válido hasta el domingo a las 23:59:59-05:00 inclusive y está vencido desde el lunes a las 00:00. | El calendario dice "cierre domingo 23:59" y la siguiente campaña empieza el lunes a las 00:00. Así no queda ningún hueco entre campañas. | Cambia el borde de la prueba de vencimiento. |
+| S-02 | Un lote está disponible desde el abono + 48 h exactas, inclusive. | El glosario dice "48 horas después de su abono". Tomo el instante exacto, sin redondear al día. | Cambia el borde de la prueba de tránsito. |
+| S-03 | Si dos lotes vencen a la vez, primero se consume el de abono más antiguo y, si siguen empatados, el de menor código. | El enunciado no define el desempate y la salida (`consumos`) debe ser determinista. | Solo cambia el orden de `consumos`. |
+| S-04 | Orden de verificación del POST: 401 → 403 → 400 → idempotencia → `ASESORA_INACTIVA` → `SIN_EXISTENCIAS` → `SALDO_INSUFICIENTE`. | Va de lo más barato y general (sesión, forma) a lo más caro y específico (saldo). Es coherente con S4: tiene saldo, pero no hay unidades. | Cambia el código que se devuelve cuando hay varias fallas a la vez. |
+| S-05 | Las redenciones anteriores se cargan aplicando el mismo consumo por vencimiento en su fecha, sin validar actividad ni existencias. L-1 queda con 200 puntos, que vencen el 8 de noviembre. | 4.1 no dice de qué lotes salieron y el catálogo de C-16 no se carga. Uso la misma regla que en producción. | Si soporte trae los consumos reales, se cargan esos. |
+| S-06 | La redención por línea telefónica se guarda con `centro: null`. | La línea no es un centro de servicio, e inventar un código de centro ensuciaría la regla de visibilidad por centro. | Usar un centro ficticio, por ejemplo `LINEA`. |
+| S-07 | Solo se guarda la respuesta 201 asociada a la clave de idempotencia, en la misma transacción. Un 409 no deja rastro. | Guardar el 409 obligaría a escribir fuera de la transacción que se revierte. Un reintento se reevalúa y nunca duplica. | Habría que persistir los 409 aparte. |
+| S-08 | La clave se asocia a la asesora. Si llega con otro cuerpo, responde 400 en `Idempotency-Key`. Pasadas 24 h, la clave se puede reutilizar. | El contrato solo define 400, 403 y 409, y la clave "vale 24 horas" (sección 6). | Otro código, por ejemplo 422, que no está en el contrato. |
+| S-09 | Sin token o con un token inválido, responde 401. | El contrato no lo define y es el estándar HTTP. | — |
+| S-10 | `por_vencer` lista solo los lotes disponibles con puntos restantes, ordenados por vencimiento. Los lotes en tránsito van solo en `en_transito`. | Evita contar dos veces el mismo lote en la pantalla. | Cambia la forma del GET. |
+| S-11 | El id de la redención es legible y secuencial (`RD-000001`). | La pantalla lo muestra como "número de redención" a personas que pueden dictarlo por teléfono. | Usar un UUID. |
+| S-12 | La asesora y el auxiliar se identifican por el token. El cuerpo del POST no lleva asesora. | Nadie puede redimir a nombre de otra persona (Ley 1581 y seguridad). | — |
+| S-13 | El stack aprobado es .NET 10 (SDK 10.0.405), ASP.NET Core, EF Core 10, PostgreSQL 17 en Docker y React en la Parte 2. | Es el stack instalado en la máquina y el del equipo. | Se cambia el adaptador o el lenguaje; las reglas y las specs no cambian. |
+
+## Decisiones
+
+### D-01 Plataforma: .NET 10 con ASP.NET Core Minimal APIs
+- **Tema:** stack
+- **Contexto:** se necesita una API con dos endpoints, transacciones con bloqueo real y pruebas de integración, ejecutable localmente.
+- **Alternativas consideradas:**
+  - **Node + TypeScript (Fastify):** comparte lenguaje con el front, pero es menos tipado en el acceso a datos y no es el stack del equipo.
+  - **ASP.NET Core con controladores MVC:** es más ceremonia (clases, atributos y filtros) para solo dos endpoints.
+  - **Minimal APIs:** cada endpoint queda junto a su slice, sin capas de enrutamiento intermedias.
+- **Decisión:** .NET 10 (LTS) con Minimal APIs.
+- **Por qué:** es LTS, está aprobado (S-13) y Minimal APIs encaja con los vertical slices: el endpoint vive dentro de la carpeta de su caso de uso.
+- **Consecuencias y trade-offs:** el front (React) usa otro lenguaje, así que la validación se duplica en las dos capas con las mismas reglas. Lo acepto porque el enunciado exige validación en cliente y servidor de todas formas.
+- **Dónde se ve:** `global.json`, `src/Lumina.Api/Program.cs`.
+
+### D-02 Base de datos: PostgreSQL 17 en Docker
+- **Tema:** datos
+- **Contexto:** con 40 tabletas concurrentes, dos redenciones no pueden gastar los mismos puntos ni la misma unidad (sección 6).
+- **Alternativas consideradas:**
+  - **SQLite:** corre sin Docker, pero tiene un único escritor, no permite mostrar bloqueo de filas real y no escala a varias instancias de la API.
+  - **SQL Server en Docker:** es equivalente en garantías, pero la imagen es más pesada y lenta de arrancar en las pruebas.
+  - **PostgreSQL:** ofrece `SELECT … FOR UPDATE`, `INSERT … ON CONFLICT` y `CREATE DATABASE … TEMPLATE`.
+- **Decisión:** PostgreSQL 17 (`postgres:17-alpine`).
+- **Por qué:** sus primitivas resuelven directamente la concurrencia y la idempotencia del POST, y la clonación por plantilla da pruebas aisladas en milisegundos.
+- **Consecuencias y trade-offs:** las pruebas de integración y la ejecución requieren Docker en marcha (queda en el README). Fijo la versión 17 en lugar de 18 porque la 18 cambió la ruta de datos de la imagen.
+- **Dónde se ve:** `docker-compose.yml`, `tests/Lumina.Api.Tests/Infraestructura/PostgresFixture.cs`.
+
+### D-03 Arquitectura: monolito modular
+- **Tema:** arquitectura
+- **Contexto:** hay dos capacidades (saldo y redención), un único equipo y una carga de unas 9.000 redenciones por día. El enunciado pide dejar el corte extensible (máximo por asesora desde C-18).
+- **Alternativas consideradas:**
+  - **Microservicios (saldo y redención):** la redención necesita leer y escribir lotes y existencias en la misma transacción. Separarlos obliga a sagas o a consistencia eventual justo donde el negocio exige consistencia fuerte. Además suma red y despliegue.
+  - **Monolito en capas sin módulos:** es simple, pero no marca fronteras y el acoplamiento crece sin control.
+  - **Monolito modular:** se despliega como una sola unidad, con fronteras explícitas entre módulos.
+- **Decisión:** monolito modular con dos módulos, **Puntos** (calendario, asesoras, lotes y reglas de saldo) y **Redenciones** (premios por centro, redenciones, consumos e idempotencia), más un núcleo compartido.
+- **Por qué:** mantiene la transacción ACID local que exige la sección 6 y deja fronteras que permitirían extraer un módulo si algún día hiciera falta.
+- **Consecuencias y trade-offs:** Redenciones depende de la API pública de Puntos (reglas de consumo). La dependencia es en una sola dirección; Puntos no conoce a Redenciones.
+- **Dónde se ve:** `src/Modulos/`, `src/Lumina.Compartido/Modulos/IModulo.cs`.
+
+### D-04 Organización interna: vertical slices por caso de uso
+- **Tema:** patrón
+- **Contexto:** cada endpoint tiene su validación, su consulta y su forma de respuesta. Un desarrollador junior debe poder extender el corte sin ayuda (GUIA-EXTENSION).
+- **Alternativas consideradas:**
+  - **Clean Architecture en capas horizontales (Api, Application, Domain, Infrastructure):** un cambio toca cuatro proyectos, y para dos casos de uso es mucha ceremonia (interfaces de repositorio, mappers).
+  - **Vertical slices:** todo lo de un caso de uso vive en una carpeta: endpoint, validación, acceso a datos y respuesta.
+- **Decisión:** slices `ConsultarSaldo/` (en Puntos) y `Redimir/` (en Redenciones). Las reglas de negocio puras viven en `Puntos/Dominio/`, sin HTTP ni EF, y las reutilizan el slice de redención y la semilla.
+- **Por qué:** el cambio de C-18 (máximo de unidades por asesora) toca un solo slice (`Redimir`) más su tabla, lo que hace la guía de extensión corta y localizada.
+- **Consecuencias y trade-offs:** puede haber algo de duplicación entre slices. Lo acepto frente a abstracciones prematuras. Lo que sí se comparte (reglas de dominio) está en un único lugar.
+- **Dónde se ve:** `src/Modulos/Lumina.Puntos/PuntosModulo.cs` y `src/Modulos/Lumina.Redenciones/RedencionesModulo.cs` (comentarios con la estructura).
+
+### D-05 Un proyecto por módulo y un contrato `IModulo`
+- **Tema:** arquitectura
+- **Contexto:** las fronteras entre módulos deben ser reales, no solo carpetas.
+- **Alternativas consideradas:**
+  - **Un solo proyecto con carpetas por módulo:** es más rápido de montar, pero nada impide que un módulo use clases internas de otro.
+  - **Un proyecto por módulo:** el compilador hace cumplir las fronteras (`internal` y referencias explícitas).
+- **Decisión:** proyectos `Lumina.Puntos` y `Lumina.Redenciones`, más el núcleo `Lumina.Compartido` y el host `Lumina.Api`. Cada módulo implementa `IModulo` (servicios, endpoints y ensamblado de configuraciones EF), y el host los registra en una línea cada uno.
+- **Por qué:** una dependencia indebida entre módulos falla al compilar, no en revisión de código.
+- **Consecuencias y trade-offs:** hay más archivos `.csproj` y las referencias tienen que mantenerse.
+- **Dónde se ve:** `Lumina.slnx`, `src/Lumina.Api/Program.cs`.
+
+### D-06 Un único DbContext para todo el monolito
+- **Tema:** datos
+- **Contexto:** la redención modifica en una transacción tablas de los dos módulos: asesora y lotes (Puntos), existencias, redención, consumos e idempotencia (Redenciones).
+- **Alternativas consideradas:**
+  - **Un DbContext por módulo:** es el aislamiento "de libro", pero obliga a compartir a mano la conexión y la transacción (`UseTransaction`) y a llevar dos historiales de migraciones.
+  - **Un DbContext compartido:** cada módulo aporta sus `IEntityTypeConfiguration` y el contexto las descubre por `IModulo`.
+- **Decisión:** `LuminaDbContext` en el núcleo compartido. No referencia a ningún módulo; recibe los ensamblados por inyección.
+- **Por qué:** la transacción de la redención es una sola y local (D-03). Un solo contexto la hace trivial y menos propensa a errores.
+- **Consecuencias y trade-offs:** las fronteras de datos se respetan por convención (cada módulo configura solo sus tablas), no por el contexto. Las migraciones viven en el host, que es el único que ve el modelo completo.
+- **Dónde se ve:** `src/Lumina.Compartido/Datos/LuminaDbContext.cs`, `src/Lumina.Api/Infraestructura/Persistencia.cs`.
+
+### D-07 Acceso a datos: EF Core, con SQL explícito en los pasos de concurrencia
+- **Tema:** datos
+- **Contexto:** hay que mapear siete tablas y manejar migraciones, y los pasos críticos (idempotencia, bloqueo de la asesora y existencias condicionales) tienen que ser visibles y auditables.
+- **Alternativas consideradas:**
+  - **Dapper con SQL:** es muy explícito, pero el mapeo y las migraciones se mantienen a mano.
+  - **Solo EF Core con LINQ:** no expresa `FOR UPDATE` ni `ON CONFLICT`, y el bloqueo quedaría implícito.
+- **Decisión:** EF Core 10 con Npgsql y nombres snake_case (`EFCore.NamingConventions`). `FromSql … FOR UPDATE`, `INSERT … ON CONFLICT` y `ExecuteUpdateAsync` condicional se usan en los tres pasos críticos.
+- **Por qué:** se gana productividad (mapeo, migraciones y proyecciones `AsNoTracking`) sin esconder el SQL que garantiza la consistencia.
+- **Consecuencias y trade-offs:** hay que conocer qué SQL genera EF. En Development se registra cada comando para revisarlo.
+- **Dónde se ve:** `src/Lumina.Api/Infraestructura/Persistencia.cs`, `appsettings.Development.json`.
+
+### D-08 Sin estrategia de reintentos de Npgsql (`EnableRetryOnFailure`)
+- **Tema:** datos
+- **Contexto:** el POST abre su propia transacción.
+- **Alternativas consideradas:**
+  - **Activar reintentos:** da resiliencia ante caídas transitorias, pero es incompatible con transacciones abiertas por el usuario si no se envuelven, y un reintento a mitad de una redención es peligroso.
+  - **No activarlos:** el cliente reintenta con la misma `Idempotency-Key`, que es el mecanismo diseñado para eso.
+- **Decisión:** no activarla.
+- **Por qué:** la idempotencia ya cubre el reintento de forma segura y explícita.
+- **Consecuencias y trade-offs:** un fallo transitorio devuelve 5xx y la tableta reintenta.
+- **Dónde se ve:** `src/Lumina.Api/Infraestructura/Persistencia.cs`.
+
+### D-09 Migraciones EF aplicadas al arrancar
+- **Tema:** operación
+- **Contexto:** `docker compose up` debe dejar el sistema listo, y C-18 agregará una tabla o columna.
+- **Alternativas consideradas:**
+  - **`EnsureCreated`:** es simple, pero no deja historial de esquema y no permite evolucionar.
+  - **Scripts SQL manuales:** dan control total, pero son un paso más que alguien puede olvidar.
+  - **`MigrateAsync` al arrancar:** usa el historial versionado de EF, y en EF 10 toma un candado de migración, así que es seguro aunque arranquen varias instancias.
+- **Decisión:** `Database.MigrateAsync()` al arrancar; después irá la semilla si la base está vacía.
+- **Por qué:** sirve en local y en pruebas con un solo comando, y el historial de migraciones es justo lo que necesita la guía de extensión.
+- **Consecuencias y trade-offs:** en producción real se preferiría un paso de despliegue separado (bundle de migraciones). Queda en "Si tuviera más tiempo".
+- **Dónde se ve:** `src/Lumina.Api/Infraestructura/Persistencia.cs` (`MigrarBaseDeDatosAsync`).
+
+### D-10 Versiones centralizadas y fijadas, y solo nuget.org
+- **Tema:** operación
+- **Contexto:** NuGet ya publica la línea 11.x (.NET 11), que no compila sobre net10. La máquina además tiene un feed privado configurado.
+- **Alternativas consideradas:**
+  - **Versión por `.csproj` y "última estable":** con eso, un `dotnet add package` traería la 11.x y rompería la compilación.
+  - **Central Package Management (`Directory.Packages.props`) con 10.x fijas y un `nuget.config` propio:** da un solo lugar para las versiones y orígenes explícitos.
+- **Decisión:** Central Package Management con versiones 10.x fijadas, más `nuget.config` con solo nuget.org y mapeo de orígenes.
+- **Por qué:** la compilación es reproducible en cualquier máquina y en Docker, y se evita la confusión de dependencias entre feeds (riesgo de cadena de suministro).
+- **Consecuencias y trade-offs:** subir de versión es un cambio explícito en un solo archivo.
+- **Dónde se ve:** `Directory.Packages.props`, `nuget.config`, `Directory.Build.props`.
+
+### D-11 Docker Compose: `db` con volumen nombrado y `api` con imagen multi-stage
+- **Tema:** operación
+- **Contexto:** debe ejecutarse localmente sin despliegue en la nube y los datos deben sobrevivir a reinicios.
+- **Alternativas consideradas:**
+  - **Solo la base en Docker y la API con `dotnet run`:** es más rápido para depurar, pero no prueba la imagen.
+  - **Las dos en compose:** el sistema completo se levanta con un comando, y la API sigue pudiendo ejecutarse local contra la `db` del compose.
+- **Decisión:** las dos en compose:
+  - `db`: `postgres:17-alpine`, con el volumen `pgdata`, healthcheck con `pg_isready` y `api` esperando a que esté saludable.
+  - `api`: Dockerfile multi-stage (SDK solo en la etapa de compilación), restauración en una capa propia para aprovechar la caché, y usuario sin privilegios (`$APP_UID`).
+- **Por qué:** `docker compose up` deja todo funcionando. El desarrollo diario sigue con `docker compose up -d db` + `dotnet run`.
+- **Consecuencias y trade-offs:** el puerto 5432 del host queda ocupado por la base. `docker compose down -v` borra los datos a propósito.
+- **Dónde se ve:** `docker-compose.yml`, `src/Lumina.Api/Dockerfile`, `.dockerignore`.
+
+### D-12 Cadena de conexión fuera de la configuración base
+- **Tema:** seguridad
+- **Contexto:** no se deben versionar credenciales de entornos reales.
+- **Alternativas consideradas:**
+  - **En `appsettings.json`:** viajaría a todos los entornos.
+  - **En `appsettings.Development.json` (credencial local de desarrollo) y por variable de entorno `ConnectionStrings__Lumina` en los demás entornos.**
+- **Decisión:** la segunda. Si falta la cadena, la API falla al arrancar con un mensaje que dice qué variable configurar.
+- **Por qué:** la credencial versionada solo abre un contenedor local. En otro entorno vendría de un gestor de secretos.
+- **Consecuencias y trade-offs:** la contraseña de desarrollo (`lumina_dev`) es pública a propósito y se puede sobrescribir con `POSTGRES_PASSWORD`.
+- **Dónde se ve:** `src/Lumina.Api/appsettings*.json`, `docker-compose.yml`.
+
+### D-13 OpenAPI nativo de ASP.NET con Swagger UI, solo en Development
+- **Tema:** stack
+- **Contexto:** se necesita explorar y probar la API a mano.
+- **Alternativas consideradas:**
+  - **Swashbuckle completo (generador + UI):** el generador es de terceros y duplica lo que ya trae .NET 10.
+  - **Scalar:** buena interfaz, pero es una dependencia más y el equipo conoce Swagger.
+  - **`Microsoft.AspNetCore.OpenApi` (nativo, OpenAPI 3.1) + `Swashbuckle.AspNetCore.SwaggerUI`:** documento oficial y la interfaz conocida.
+- **Decisión:** la tercera, expuesta solo en Development (`/swagger`, `/openapi/v1.json`).
+- **Por qué:** el generador es el soportado por Microsoft y la UI es solo estática.
+- **Consecuencias y trade-offs:** en producción no se expone la superficie de la API (menor exposición).
+- **Dónde se ve:** `src/Lumina.Api/Program.cs`.
+
+### D-14 Endpoint operativo `/health`
+- **Tema:** operación
+- **Contexto:** el enunciado dice "solo existen estos dos endpoints".
+- **Alternativas consideradas:**
+  - **No exponer nada:** no se puede verificar desde fuera que la API ve la base.
+  - **`/health` con un chequeo del DbContext:** no expone datos de negocio.
+- **Decisión:** se expone `/health`. Lo interpreto como infraestructura, no como un tercer endpoint de negocio, y no aparece en el contrato OpenAPI.
+- **Por qué:** permite que compose, el monitoreo y las pruebas de humo verifiquen la conexión. Habría ayudado a diagnosticar el incidente del 16 de noviembre.
+- **Consecuencias y trade-offs:** si el evaluador lo considera fuera de alcance, eliminarlo es una línea.
+- **Dónde se ve:** `src/Lumina.Api/Program.cs`, `tests/Lumina.Api.Tests/ArranqueTests.cs`.
+
+### D-15 Reloj inyectable (`TimeProvider`) y hora de Colombia con desfase fijo
+- **Tema:** diseño
+- **Contexto:** tránsito, vencimiento, actividad e idempotencia dependen de "ahora", y las pruebas deben reproducir el 19 de noviembre a las 08:10.
+- **Alternativas consideradas:**
+  - **`DateTime.Now` o `now()` de la base:** las pruebas no son deterministas.
+  - **Una interfaz de reloj propia:** funciona, pero reinventa lo que ya trae .NET 8+.
+  - **`TimeProvider` + `FakeTimeProvider`:** es estándar.
+- **Decisión:** `TimeProvider` registrado como singleton. Ninguna regla usa `now()` de PostgreSQL. `HoraColombia` aplica un desfase fijo de -05:00.
+- **Por qué:** Colombia no tiene horario de verano, así que no hace falta una base de zonas horarias. En la base todo va en UTC (`timestamptz`) y en el contrato se expone con -05:00.
+- **Consecuencias y trade-offs:** si la empresa operara en otro país, habría que usar zonas IANA.
+- **Dónde se ve:** `src/Lumina.Compartido/Tiempo/HoraColombia.cs`, `tests/Lumina.Puntos.Tests/HoraColombiaTests.cs`.
+
+### D-16 JSON en snake_case global
+- **Tema:** diseño
+- **Contexto:** el contrato 4.2 usa `disponible_desde`, `saldo_disponible` y `calculado_en`.
+- **Alternativas consideradas:** `[JsonPropertyName]` en cada propiedad (repetitivo y fácil de olvidar), o una política global `SnakeCaseLower`.
+- **Decisión:** la política global.
+- **Por qué:** el contrato se cumple por defecto, también en los campos que agregue C-18.
+- **Consecuencias y trade-offs:** ninguna relevante.
+- **Dónde se ve:** `src/Lumina.Api/Program.cs`.
+
+### D-17 Pruebas: xUnit + WebApplicationFactory + Testcontainers
+- **Tema:** pruebas
+- **Contexto:** hay que probar concurrencia, idempotencia y transacciones reales con un solo comando.
+- **Alternativas consideradas:**
+  - **EF InMemory o SQLite en memoria:** no tienen `FOR UPDATE` ni transacciones reales, así que las pruebas de carrera serían falsas.
+  - **Usar la `db` del compose:** depende de que el desarrollador la haya levantado y comparte el volumen con los datos de desarrollo.
+  - **Testcontainers:** levanta un PostgreSQL efímero por ejecución, idéntico al real, y lo destruye al terminar.
+- **Decisión:** Testcontainers con un contenedor compartido por colección, y la API real en memoria con `WebApplicationFactory`. Las pruebas unitarias del dominio van en un proyecto aparte que no necesita Docker.
+- **Por qué:** `dotnet test` es el único comando y las pruebas ejercitan el SQL real.
+- **Consecuencias y trade-offs:** las pruebas de integración necesitan Docker en marcha (sobre 2 s de arranque del contenedor).
+- **Dónde se ve:** `tests/Lumina.Api.Tests/Infraestructura/`, `tests/Lumina.Puntos.Tests/`.
+
+### D-18 Avisos de nulabilidad como errores de compilación
+- **Tema:** pruebas
+- **Contexto:** un `null` inesperado en saldo o consumos es un error de negocio silencioso.
+- **Alternativas consideradas:** dejarlos como avisos (se ignoran con facilidad), `TreatWarningsAsErrors` global (frena por avisos menores) o solo `Nullable` como error.
+- **Decisión:** `WarningsAsErrors=Nullable` en `Directory.Build.props`.
+- **Por qué:** es el compromiso entre rigor y velocidad en una prueba de 120 minutos.
+- **Consecuencias y trade-offs:** hay que declarar la nulabilidad de forma explícita en entidades y DTO.
+- **Dónde se ve:** `Directory.Build.props`.
+
+## Lo que dejé fuera y por qué
+- **Un DbContext por módulo:** ver D-06; la transacción de la redención es una sola.
+- **Endpoints extra (login, catálogo):** el enunciado limita a dos. Los tokens de sesión simulada se emitirán con una herramienta de línea de comandos.
+
+## Si tuviera más tiempo
+- Aplicar las migraciones como paso de despliegue (EF migration bundle) en vez de al arrancar (D-09).
+- Las credenciales desde un gestor de secretos en vez de variables de entorno (D-12).
