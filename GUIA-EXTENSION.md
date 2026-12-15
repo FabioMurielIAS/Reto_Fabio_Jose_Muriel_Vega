@@ -4,7 +4,18 @@
 **Qué vas a construir:** desde C-18, cada premio puede tener un máximo de unidades que una asesora puede redimir en la campaña. Si una redención lo supera, la API responde `409 MAXIMO_POR_ASESORA` y la tableta lo explica.
 **Tiempo estimado:** de medio día a un día, con pruebas.
 
-> Antes de empezar, lee la sección "Estructura" del [README](README.md) y las decisiones D-04 (vertical slices), D-19 (reglas puras), D-27 y D-33 (concurrencia) de [DECISIONES.md](DECISIONES.md). Verifica que `dotnet test` pase en verde antes de tocar nada.
+> Antes de empezar, lee la sección "Estructura" del [README](README.md) y las decisiones D-04 (vertical slices), D-19 (reglas puras), D-27 y D-33 (concurrencia) de [DECISIONES.md](DECISIONES.md). Verifica que `./probar.sh` (o `.\probar.ps1` en Windows) pase en verde antes de tocar nada.
+
+**Mapa de lo que vas a tocar:**
+
+| Capa | Archivo |
+|---|---|
+| Datos | `src/Modulos/Lumina.Redenciones/Datos/Entidades.cs`, `Datos/Configuraciones.cs` y una migración nueva |
+| Regla | `src/Modulos/Lumina.Redenciones/Redimir/ReglaMaximoPorAsesora.cs` (nuevo) |
+| Endpoint | `src/Modulos/Lumina.Redenciones/Redimir/RedimirHandler.cs` |
+| Pruebas del servidor | `tests/Lumina.Api.Tests/Redimir/` |
+| Cliente | `web/src/catalogo.ts`, `web/src/validacion.ts`, `web/src/componentes/FormRedencion.tsx` |
+| Pruebas del cliente | `web/src/pruebas/` |
 
 ## 0. Decisiones que ya están tomadas (no las cambies sin hablarlo)
 
@@ -34,7 +45,7 @@
    Revisa el archivo generado: debe agregar una columna `max_por_asesora integer NULL` y el CHECK, nada más. La API la aplica sola al arrancar.
 4. Para la consulta del paso 3 no hace falta un índice nuevo: el índice `(asesora, fecha_hora DESC)` de `redencion` ya la cubre.
 
-## 2. Regla pura (módulo Puntos o Redenciones, sin base de datos)
+## 2. Regla pura (módulo Redenciones, sin base de datos)
 
 Crea `src/Modulos/Lumina.Redenciones/Redimir/ReglaMaximoPorAsesora.cs`:
 
@@ -52,7 +63,7 @@ public static class ReglaMaximoPorAsesora
 }
 ```
 
-Pruebas unitarias (en un proyecto de pruebas sin Docker). Como mínimo:
+Pruebas unitarias en `tests/Lumina.Api.Tests/Redimir/ReglaMaximoPorAsesoraTests.cs`. Ese proyecto ya ve el módulo Redenciones. **No le pongas `[Collection(ColeccionPostgres.Nombre)]`**: sin ese atributo la clase no levanta PostgreSQL y corre en milisegundos. Para correr solo estas pruebas: `dotnet test --filter ReglaMaximoPorAsesora`. Como mínimo:
 - `null` nunca excede.
 - máx 2, ya 0, pide 2 → no excede.
 - máx 2, ya 1, pide 2 → excede.
@@ -88,7 +99,18 @@ En `src/Modulos/Lumina.Redenciones/Redimir/RedimirHandler.cs`:
 
 ## 4. Pruebas de integración (obligatorias)
 
-Agrégalas en `tests/Lumina.Api.Tests/Redimir/` siguiendo el estilo de `RedimirTests.cs`. Cada prueba usa `postgres.CrearBaseSembradaAsync()` y fija la hora con `api.FijarHora(...)` dentro de C-18 (por ejemplo, el 2026-12-07 a las 09:00). Prepara con SQL un premio de C-18 en CS-PEI con `max_por_asesora = 2` y suficientes existencias.
+Agrégalas en `tests/Lumina.Api.Tests/Redimir/` siguiendo el estilo de `RedimirTests.cs`. Cada prueba usa `postgres.CrearBaseSembradaAsync()` y fija la hora con `api.FijarHora(...)` dentro de C-18 (por ejemplo, el 2026-12-07 a las 09:00). Prepara con SQL un premio de C-18 en CS-PEI con `max_por_asesora = 2` y suficientes existencias, igual que lo hace la prueba de existencias de `RedimirTests.cs`:
+
+```csharp
+await using (var db = PostgresFixture.CrearContexto(api.CadenaDeConexion))
+{
+    await db.Database.ExecuteSqlRawAsync(
+        "INSERT INTO premio_centro (campana, centro, premio, descripcion, puntos_unidad, existencias, max_por_asesora) " +
+        "VALUES ('C-18', 'CS-PEI', 'PR-501', 'Termo de acero', 100, 50, 2)");
+}
+```
+
+La asesora AS-20418 sigue activa en C-18 (facturó en C-16) y tiene puntos de sobra para un premio de 100.
 
 | Caso | Esperado |
 |---|---|
@@ -104,9 +126,9 @@ Corre `dotnet test`: todo debe quedar en verde, incluido el guion del 19 de novi
 
 ## 5. Cliente (tableta, Parte 2)
 
-1. **Catálogo:** el premio trae `max_por_asesora` en la configuración del catálogo que usa la pantalla. Muestra junto a la cantidad: "Máximo N por campaña". Si existe el límite, el selector de cantidad no ofrece más de `min(3, N)`.
-2. **Validación en cliente**, coherente con el servidor: el límite de `min(3, N)` se valida en el formulario. El servidor es la fuente de verdad, porque el cliente no sabe cuántas redimió por teléfono.
-3. **Manejo del 409 `MAXIMO_POR_ASESORA`:** muestra el `mensaje` del servidor en la región de errores asociada al campo cantidad (`aria-describedby`) y mueve el foco a ese campo. No borres la selección de la asesora.
+1. **Catálogo** (`web/src/catalogo.ts`): agrega `maxPorAsesora?: number` a la interfaz `Premio` y cambia la lista al catálogo de C-18 cuando llegue. En `FormRedencion.tsx`, muestra "Máximo N por campaña" junto a la etiqueta de cantidad. Si existe el límite, el botón **+** y el campo no permiten más de `min(3, N)`: cambia `CANTIDAD_MAXIMA` por ese valor en `ajustarCantidad` y en el `max` del input.
+2. **Validación en cliente** (`web/src/validacion.ts`), coherente con el servidor: `validarRedencion` recibe el máximo del premio y devuelve un error en `cantidad` si se supera `min(3, N)`. Agrega su prueba en `web/src/pruebas/validacion.test.ts`. El servidor es la fuente de verdad, porque el cliente no sabe cuántas redimió por teléfono.
+3. **Manejo del 409 `MAXIMO_POR_ASESORA`:** hoy, en `FormRedencion.tsx`, todo 409 va a `setConflicto(r.mensaje)`, que es un aviso general. Para este código en particular, usa en su lugar `setErrores([{ campo: "cantidad", mensaje: r.mensaje }])` y `cantidadRef.current?.focus()`: así el mensaje queda asociado al campo (`aria-describedby`). `r.codigo` ya viene en la respuesta (`web/src/api.ts`). No borres la selección de la asesora.
 4. **Idempotencia:** igual que hoy. Si la asesora corrige la cantidad, es una redención nueva y lleva una **clave nueva**.
 5. **Pruebas del cliente:** que se muestre el límite, que el selector se acote, que el 409 se muestre asociado al campo y que la revisión automática de accesibilidad (axe) siga sin violaciones.
 
@@ -118,7 +140,7 @@ Corre `dotnet test`: todo debe quedar en verde, incluido el guion del 19 de novi
 
 ## Lista de verificación final
 
-- [ ] `dotnet test` en verde (unitarias, integración, guion del 19-nov y rendimiento).
+- [ ] `./probar.sh` en verde: unitarias, integración, guion del 19 de noviembre, rendimiento y pruebas del cliente con axe.
 - [ ] La migración nueva se aplica sobre una base con datos (`docker compose up` sin `-v`).
 - [ ] En Swagger, una redención sobre el máximo devuelve el 409 con un mensaje que dice cuántas quedan.
 - [ ] Ninguna prueba existente se modificó para "hacerla pasar".
