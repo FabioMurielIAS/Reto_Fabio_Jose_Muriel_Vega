@@ -9,4 +9,7 @@
     <Project Path="tests/Lumina.Api.Tests/Lumina.Api.Tests.csproj" />
     <Project Path="tests/Lumina.Puntos.Tests/Lumina.Puntos.Tests.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/EmitirToken/EmitirToken.csproj" />
+  </Folder>
 </Solution>

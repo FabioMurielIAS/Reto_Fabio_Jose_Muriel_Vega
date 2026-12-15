@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Emite tokens de la sesión simulada para probar la API a mano (Swagger, curl). No existe endpoint de login. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lumina.Compartido\Lumina.Compartido.csproj" />
+  </ItemGroup>
+</Project>

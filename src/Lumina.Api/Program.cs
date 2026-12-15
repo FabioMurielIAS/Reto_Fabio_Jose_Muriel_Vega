@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Lumina.Api.Infraestructura;
 using Lumina.Compartido.Datos;
+using Lumina.Compartido.Seguridad;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -15,17 +16,23 @@ foreach (var modulo in modulos)
 builder.Services.AddSingleton(TimeProvider.System);
 
 builder.Services.AgregarPersistencia();
+builder.Services.AgregarSesionSimulada(builder.Configuration);
 
 // Contrato 4.2 en snake_case: disponible_desde, saldo_disponible, calculado_en...
 builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower);
 
-builder.Services.AddOpenApi();
+// Errores no controlados → 500 genérico (ProblemDetails) sin trazas ni datos de la asesora.
+builder.Services.AddProblemDetails();
+
+builder.Services.AddOpenApi(o => o.AddDocumentTransformer<OpenApiBearer>());
 builder.Services.AddHealthChecks().AddDbContextCheck<LuminaDbContext>("postgres");
 
 var app = builder.Build();
 
 await app.PrepararBaseDeDatosAsync();
+
+app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment())
 {
@@ -36,6 +43,9 @@ if (app.Environment.IsDevelopment())
         o.DocumentTitle = "Lumina Puntos API";
     });
 }
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 // Salud operativa (no es un endpoint de negocio): la usan docker compose y el monitoreo.
 app.MapHealthChecks("/health");

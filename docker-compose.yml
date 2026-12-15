@@ -25,6 +25,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Lumina: "Host=db;Port=5432;Database=lumina;Username=lumina;Password=${POSTGRES_PASSWORD:-lumina_dev}"
+      Sesion__Secreto: ${SESION_SECRETO:-lumina-dev-secreto-solo-local-no-usar-en-produccion-2026}
     ports:
       - "8080:8080"
     depends_on:
