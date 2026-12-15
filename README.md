@@ -6,12 +6,14 @@ Corte vertical de Puntos Lumina: API para consultar el saldo de una asesora y re
 
 - .NET SDK 10.0.405 o superior en la banda 10.0.4xx (ver `global.json`).
 - Docker en marcha (motor Linux). Lo usan la ejecución y las pruebas de integración (Testcontainers).
+- Node.js 22 LTS (o 20.19+) con npm, para la pantalla de la tableta (`web/`).
 
 ## Instalar
 
 ```bash
 dotnet restore
 dotnet tool restore          # dotnet-ef, para migraciones
+npm --prefix web install     # dependencias de la tableta
 ```
 
 ## Ejecutar
@@ -35,7 +37,7 @@ Al arrancar, la API aplica las migraciones y carga los datos de la sección 4.1 
 
 ### Sesión simulada (tokens)
 
-No hay endpoint de login. Los tokens se emiten con:
+El contrato no tiene endpoint de login. Los tokens se emiten con la herramienta de línea de comandos (o, solo en Development, con `POST /dev/sesion`, que usa la tableta):
 
 ```bash
 dotnet run --project tools/EmitirToken -- AS-10233 ASESORA CS-PEI
@@ -55,7 +57,21 @@ curl -X POST http://localhost:8080/api/v1/redenciones \
   -d '{"premio":"PR-205","cantidad":2}'
 ```
 
-La API usa el reloj real. Con la fecha de hoy, los saldos no coinciden con el escenario del 19 de noviembre, que se reproduce en las pruebas con un reloj fijado.
+### Reloj de demostración
+
+Los datos de 4.1 son del 19 de noviembre de 2026 (campaña C-17). Para que la demostración funcione en cualquier fecha, en **Development** la API arranca el **19-nov-2026 a las 08:00** y avanza en tiempo real (`Reloj__Inicio`, ya configurado en `docker-compose.yml` y en el perfil de `dotnet run`). Fuera de Development siempre usa el reloj del sistema. Para usar el reloj real en compose: `RELOJ_INICIO= docker compose up -d`.
+
+Asesoras para probar (valores con los datos iniciales):
+
+| Código | Qué muestra |
+|---|---|
+| AS-10233 | 2.100 disponibles, 700 en tránsito (L-4) y redenciones anteriores |
+| AS-20418 | 1.050 disponibles |
+| AS-31507 | 820 disponibles |
+| AS-40962 | Inactiva: al redimir, 409 `ASESORA_INACTIVA` |
+| AS-45110 | Es de CS-MZL: el auxiliar de CS-PEI recibe 404 al consultarla |
+
+Cada redención queda guardada. Para volver a los datos iniciales: `docker compose down -v` y levantar de nuevo.
 
 ## Probar (un solo comando)
 
@@ -95,7 +111,7 @@ Es un monolito modular con vertical slices: cada caso de uso vive en su carpeta 
 ```bash
 docker compose up -d db
 dotnet run --project src/Lumina.Api      # API en Development en :5125 (expone /dev/sesion solo en Development)
-cd web && npm install && npm run dev     # http://localhost:5173 (proxy a la API: sin CORS)
+npm --prefix web run dev                 # http://localhost:5173 (proxy a la API: sin CORS)
 ```
 
 Ingresa como asesora (por ejemplo `AS-20418`) o como auxiliar del centro. Pruebas del cliente, con la revisión automática de accesibilidad (axe) incluida:
