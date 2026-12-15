@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Lumina.Compartido.Http;
 
 namespace Lumina.Redenciones.Redimir;
@@ -20,9 +21,13 @@ public sealed record SolicitudRedencion(string Premio, int Cantidad)
 /// Validación de forma sobre el JSON crudo: así "2" (texto) o 1.5 son 400 con el campo exacto, en lugar de un error
 /// genérico de enlace de datos. Mismas reglas que el cliente (Parte 2).
 /// </summary>
-public static class ValidacionSolicitud
+public static partial class ValidacionSolicitud
 {
     public const string CabeceraIdempotencia = "Idempotency-Key";
+
+    /// <summary>Forma del código de premio (PR-101). Acota la entrada antes de tocar la base y de devolverla en un mensaje.</summary>
+    [GeneratedRegex(@"^PR-\d{1,6}$")]
+    private static partial Regex FormatoPremio();
 
     public static (SolicitudRedencion? Solicitud, Guid Clave, IReadOnlyList<ErrorCampo> Errores) Validar(JsonElement? cuerpo, string? cabeceraClave)
     {
@@ -39,14 +44,26 @@ public static class ValidacionSolicitud
             return (null, clave, errores);
         }
 
+        // Una propiedad repetida ({"cantidad":1,"cantidad":3}) se rechaza: .NET toma la última, pero un gateway o un log
+        // podrían leer la primera, y esa diferencia entre lectores es un vector de ataque conocido.
+        if (objeto.EnumerateObject().GroupBy(x => x.Name).Any(g => g.Count() > 1))
+        {
+            errores.Add(new ErrorCampo("cuerpo", "El cuerpo no puede repetir campos."));
+            return (null, clave, errores);
+        }
+
         string? premio = null;
         if (!objeto.TryGetProperty("premio", out var p) || p.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(p.GetString()))
         {
             errores.Add(new ErrorCampo("premio", "Elige un premio del catálogo (por ejemplo PR-205)."));
         }
+        else if (!FormatoPremio().IsMatch(p.GetString()!.Trim().ToUpperInvariant()))
+        {
+            errores.Add(new ErrorCampo("premio", "El código de premio debe tener la forma PR-205."));
+        }
         else
         {
-            premio = p.GetString()!.Trim();
+            premio = p.GetString()!.Trim().ToUpperInvariant();
         }
 
         int cantidad = 0;

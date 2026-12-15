@@ -54,6 +54,31 @@ public sealed class RedimirTests(PostgresFixture postgres)
         Assert.Equal(["cantidad"], await CamposConErrorAsync(r));
     }
 
+    [Theory]
+    [InlineData("""{"premio":"XYZ","cantidad":1}""")]
+    [InlineData("""{"premio":"PR-205; DROP TABLE lote","cantidad":1}""")]
+    [InlineData("""{"premio":"PR-1234567","cantidad":1}""")]
+    public async Task Premio_con_formato_invalido_responde_400_en_premio_sin_consultar_la_base(string cuerpo)
+    {
+        await using var api = await ApiAsync();
+
+        var r = await api.ClienteComo("AS-10233").EnviarCrudoAsync(cuerpo, Guid.NewGuid().ToString());
+
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Equal(["premio"], await CamposConErrorAsync(r));
+    }
+
+    [Fact]
+    public async Task Campo_repetido_en_el_cuerpo_responde_400()
+    {
+        await using var api = await ApiAsync();
+
+        var r = await api.ClienteComo("AS-10233").EnviarCrudoAsync("""{"premio":"PR-205","cantidad":1,"cantidad":3}""", Guid.NewGuid().ToString());
+
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Equal(["cuerpo"], await CamposConErrorAsync(r));
+    }
+
     [Fact]
     public async Task Premio_fuera_del_catalogo_vigente_responde_400_en_premio()
     {
