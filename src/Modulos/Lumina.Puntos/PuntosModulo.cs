@@ -1,5 +1,6 @@
 using System.Reflection;
 using Lumina.Compartido.Modulos;
+using Lumina.Puntos.ConsultarSaldo;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,11 +21,11 @@ public sealed class PuntosModulo : IModulo
 
     public void AgregarServicios(IServiceCollection servicios, IConfiguration configuracion)
     {
-        // Se registran los servicios del slice ConsultarSaldo cuando se implemente (tareas 4.x).
+        // El slice ConsultarSaldo solo usa servicios del host y el puerto IRedencionesRecientes (lo registra Redenciones).
     }
 
     public void MapearEndpoints(IEndpointRouteBuilder rutas)
     {
-        // GET /api/v1/asesoras/{codigo}/puntos se mapea aquí (tarea 4.2).
+        ConsultarSaldoEndpoint.Mapear(rutas);
     }
 }
