@@ -446,8 +446,14 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 
 ### D-38 El error de saldo nunca se muestra como "0 puntos"
 - **Tema:** diseño
-- **Contexto:** es el agravante del incidente del 16 de noviembre (INCIDENTE.md).
+- **Contexto:** es el agravante del incidente del 16 de noviembre (INCIDENTE.md): la v1 mostraba 0 puntos y deshabilitaba Redimir cuando el saldo fallaba, y las asesoras creyeron que les habían borrado los puntos.
+- **Alternativas consideradas:**
+  - Mostrar 0 o un guion: es lo que causó los reclamos, porque se confunde con un saldo real.
+  - Mostrar el último saldo conocido: obliga a guardarlo en la tableta compartida (va contra la Ley 1581 y la sección 6) y puede estar desactualizado.
+  - Un mensaje explícito de error con reintento.
 - **Decisión:** cualquier falla del GET muestra "No pudimos consultar el saldo… Tus puntos están a salvo" con un botón Reintentar. Nunca se muestra un número que no venga del servidor.
+- **Por qué:** el 18 % dijo "no supe si el premio quedó registrado". La pantalla debe distinguir "no sé" de "tienes 0"; si no lo hace, soporte recibe reclamos por puntos borrados que nunca se borraron.
+- **Consecuencias y trade-offs:** si la API cae, la asesora no puede redimir hasta que vuelva, pero sabe que sus puntos siguen ahí y qué hacer (reintentar o pedir ayuda al auxiliar).
 - **Dónde se ve:** `web/src/componentes/ConsultaSaldo.tsx`, prueba "NUNCA muestra 0 puntos".
 
 ### D-39 Catálogo como configuración de la tableta y `/dev/sesion` solo en Development
@@ -477,7 +483,7 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 - **Dónde se ve:** `src/Modulos/Lumina.Redenciones/Redimir/RedimirHandler.cs`, `src/Modulos/Lumina.Puntos/ConsultarSaldo/ConsultarSaldoEndpoint.cs`.
 
 ### D-41 Proceso: los escenarios del enunciado viven como pruebas ejecutables, no en un framework de specs
-- **Tema:** otro
+- **Tema:** proceso
 - **Contexto:** hay 120 minutos para tres partes. Hace falta fijar qué se construye antes de escribir código, y poder revisar lo que genera la IA contra algo verificable.
 - **Alternativas consideradas:**
   - OpenSpec completo (proposal, design, specs y tasks). Lo empecé para el corte 1 (commit `c493e0e`).
@@ -497,7 +503,7 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 - **Dónde se ve:** `tests/`, `web/src/pruebas/`, este archivo y `./probar.sh` (un solo comando para todo).
 
 ### D-42 Diseño visual pensado para la tableta del centro
-- **Tema:** otro
+- **Tema:** diseño
 - **Contexto:** tableta de 10" compartida, usada de pie y por asesoras mayores de 55 años (22 % dijo que la letra es muy pequeña).
 - **Alternativas consideradas:** una librería de componentes (MUI o Chakra); Tailwind; CSS propio con variables.
 - **Decisión:** CSS propio con variables y sin dependencias nuevas:
@@ -523,7 +529,7 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 
 ## Lo que dejé fuera y por qué
 - **Un DbContext por módulo:** ver D-06; la transacción de la redención es una sola.
-- **Endpoints extra (login, catálogo):** el enunciado limita a dos. Los tokens de sesión simulada se emitirán con una herramienta de línea de comandos.
+- **Endpoints de negocio extra (login, catálogo):** el enunciado limita a dos. Los tokens de sesión simulada se emiten con `tools/EmitirToken` o con `/dev/sesion`, que solo existe en Development (D-39). `/health` es operativo, no de negocio (D-14).
 - **Patrón Repository sobre EF:** se descartó a propósito, ver D-40.
 
 ## Si tuviera más tiempo
