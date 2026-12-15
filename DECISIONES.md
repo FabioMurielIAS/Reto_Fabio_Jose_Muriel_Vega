@@ -491,6 +491,21 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 - **Consecuencias y trade-offs:** escribir specs costó tiempo al principio, pero el guion del 19 de noviembre se escribió directo desde los escenarios y sus valores esperados no cambiaron (solo se ajustó el orden de un GET de control). Para la pantalla, especificar después da menos garantía de que la spec guió el diseño; por eso se declara.
 - **Dónde se ve:** `openspec/changes/` (`corte1-api-saldo-redencion`, `corte2-pantalla-tableta`, `c18-maximo-por-asesora`), validados con `openspec validate --all`.
 
+### D-42 Diseño visual pensado para la tableta del centro
+- **Tema:** otro
+- **Contexto:** tableta de 10" compartida, usada de pie y por asesoras mayores de 55 años (22 % dijo que la letra es muy pequeña).
+- **Alternativas consideradas:** una librería de componentes (MUI o Chakra); Tailwind; CSS propio con variables.
+- **Decisión:** CSS propio con variables y sin dependencias nuevas:
+  - el saldo disponible es lo más grande de la pantalla;
+  - dos columnas en horizontal y una en vertical;
+  - objetivos táctiles de 48 px o más y botones − / + para la cantidad, además del campo;
+  - íconos SVG decorativos (`aria-hidden`), porque el texto da el significado;
+  - el aviso de inactividad aparece abajo y sin tapar el saldo;
+  - las animaciones se apagan con `prefers-reduced-motion`.
+- **Por qué:** una librería suma peso y tiempo de aprendizaje para tres pantallas. Con variables, la paleta de marca se cambia en un solo lugar. Los roles, etiquetas y textos no cambiaron, así que las 24 pruebas y la revisión de axe siguen válidas.
+- **Consecuencias y trade-offs:** el contraste lo verifiqué a mano (AA o mejor), no con axe en jsdom. Falta probar en una tableta física.
+- **Dónde se ve:** `web/src/estilos.css`, `web/src/componentes/Icono.tsx`.
+
 ## Qué probé, qué no y por qué
 
 | Área | Probado (automático) | No probado y por qué |
