@@ -59,6 +59,8 @@ app.Use((contexto, siguiente) =>
 app.UseAuthentication();
 app.UseAuthorization();
 
+SesionDesarrollo.MapearSiEsDesarrollo(app);
+
 // Salud operativa (no es un endpoint de negocio): la usan docker compose y el monitoreo.
 app.MapHealthChecks("/health");
 
