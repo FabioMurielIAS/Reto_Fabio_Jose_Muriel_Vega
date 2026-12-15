@@ -1,5 +1,5 @@
 # Registro de decisiones — DS-FS-20261119-ohe7
-Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 · Fin: <hora>
+Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 · Fin: 19:20
 
 ## Supuestos
 | # | Supuesto | Por qué lo asumí | Qué cambiaría si es falso |
@@ -414,6 +414,63 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 - **Consecuencias y trade-offs:** no mide la red ni el gateway. k6 contra compose queda en "Si tuviera más tiempo".
 - **Dónde se ve:** `tests/Lumina.Api.Tests/Rendimiento/RendimientoTests.cs`.
 
+### D-35 Cliente: React + Vite + TypeScript, sin librerías de estado ni de datos
+- **Tema:** stack
+- **Contexto:** una sola pantalla con dos vistas (asesora y auxiliar), en Chrome Android, Edge y Firefox, con WCAG 2.2 AA.
+- **Alternativas consideradas:** Angular (más estructura de la que pide una pantalla); React con TanStack Query y Redux (caché y estado global que **no queremos** en una tableta compartida); React con `fetch` y estado local.
+- **Decisión:** React 19 con estado local y `fetch` nativo con tiempo límite (10 s) y `cache: "no-store"`. Vite con proxy a la API en desarrollo, para usar el mismo origen y no abrir CORS.
+- **Por qué:** menos superficie. Una librería de caché de datos guardaría justo lo que la Ley 1581 y la política de la tableta piden no guardar.
+- **Consecuencias y trade-offs:** el manejo de reintentos es manual (y explícito, ver D-37).
+- **Dónde se ve:** `web/`.
+
+### D-36 Datos de la asesora solo en memoria; la sesión se cierra a los 60 s con aviso previo
+- **Tema:** seguridad
+- **Contexto:** la v1 guardaba la sesión en localStorage. La política exige que al cerrar no quede nada (memoria, almacenamiento, caché, historial). El 27 % se quejó de que "la pantalla se cerró mientras elegía".
+- **Alternativas consideradas:** `sessionStorage` (sobrevive a recargas, pero deja datos), cookie de sesión (persiste en el navegador), solo estado de React.
+- **Decisión:**
+  - El token y los datos viven solo en el estado de React. Al expirar se descartan y se usa `history.replaceState`.
+  - La API responde `no-store` y la página tiene la metaetiqueta equivalente.
+  - Aviso accesible (`role="alertdialog"`) 20 s antes del cierre: cualquier toque reinicia el contador (WCAG 2.2.1).
+- **Por qué:** se cumple la política sin perder la sesión de quien sigue leyendo el catálogo.
+- **Consecuencias y trade-offs:** recargar la página exige volver a ingresar. Es aceptable, y es lo que pide la política.
+- **Dónde se ve:** `web/src/App.tsx`, `web/src/useInactividad.ts`, prueba "tras 60 s sin actividad…".
+
+### D-37 En el cliente, la clave de idempotencia es por intento y un envío incierto bloquea el formulario
+- **Tema:** diseño
+- **Contexto:** "Si el envío falla, no queda una redención doble". El 18 % dijo "no supe si el premio quedó registrado".
+- **Alternativas consideradas:** una clave nueva por clic (un reintento duplica); reintento automático en segundo plano (la asesora no entiende qué pasa); una clave por intento con reintento explícito.
+- **Decisión:** `crypto.randomUUID()` al enviar. Si la respuesta es incierta (red o 5xx), el formulario se bloquea y solo queda "Reintentar" con **la misma clave**. Una redención nueva lleva una clave nueva.
+- **Por qué:** es imposible duplicar por error, y la asesora ve con claridad "no se registrará dos veces".
+- **Consecuencias y trade-offs:** si se cierra la sesión con un envío incierto, al volver a entrar el resultado se ve en "redenciones recientes".
+- **Dónde se ve:** `web/src/componentes/FormRedencion.tsx`, pruebas de reintento con la misma clave.
+
+### D-38 El error de saldo nunca se muestra como "0 puntos"
+- **Tema:** diseño
+- **Contexto:** es el agravante del incidente del 16 de noviembre (INCIDENTE.md).
+- **Decisión:** cualquier falla del GET muestra "No pudimos consultar el saldo… Tus puntos están a salvo" con un botón Reintentar. Nunca se muestra un número que no venga del servidor.
+- **Dónde se ve:** `web/src/componentes/ConsultaSaldo.tsx`, prueba "NUNCA muestra 0 puntos".
+
+### D-39 Catálogo como configuración de la tableta y `/dev/sesion` solo en Development
+- **Tema:** otro
+- **Contexto:** el contrato tiene dos endpoints y no incluye catálogo ni login, pero la pantalla necesita la lista de premios y una sesión.
+- **Alternativas consideradas:** agregar endpoints (va contra el enunciado); pegar un token a mano (inviable en una tableta); configuración y un endpoint solo de desarrollo.
+- **Decisión:**
+  - El catálogo de C-17 de CS-PEI es configuración del cliente. El servidor sigue validando premio y existencias.
+  - `POST /dev/sesion` existe **solo** en Development y está fuera de OpenAPI, igual que Swagger.
+- **Por qué:** se respeta el contrato y la demostración funciona de punta a punta.
+- **Consecuencias y trade-offs:** cambiar el catálogo exige desplegar el cliente. Lo correcto a futuro es un endpoint de catálogo, que queda en "Si tuviera más tiempo".
+- **Dónde se ve:** `web/src/catalogo.ts`, `src/Lumina.Api/Infraestructura/SesionDesarrollo.cs`.
+
+## Qué probé, qué no y por qué
+
+| Área | Probado (automático) | No probado y por qué |
+|---|---|---|
+| Dominio | 34 unitarias: vencimientos, bordes de 48 h y de cierre, FEFO con desempates, actividad | — |
+| API | 42 de integración contra PostgreSQL real: guion S1 a S7, 400, 401, 403, 404, idempotencia y 24 h, carreras, falla a mitad de la transacción, inmutabilidad, `no-store` | Carga sostenida durante horas: no hubo tiempo (k6 queda pendiente) |
+| Rendimiento | GET con 3.000 movimientos: p95 ≈ 8 ms. POST con 40 concurrentes sobre el mismo premio: p95 ≈ 162 ms | La red y el gateway reales (la medición es dentro del proceso, D-34) |
+| Cliente | 24 pruebas: validación igual a la del servidor, idempotencia en el reintento, errores asociados a su campo, error de saldo sin 0, cierre a los 60 s sin dejar datos, vista del auxiliar | Pruebas en dispositivos reales (tableta Android, Edge, Firefox) |
+| Accesibilidad | axe sin violaciones en ingreso y en la pantalla de la asesora | Contraste de color: jsdom no calcula estilos, así que la regla está apagada en la prueba (la paleta se eligió con contraste AA). Tampoco se probó con un lector de pantalla real. |
+
 ## Lo que dejé fuera y por qué
 - **Un DbContext por módulo:** ver D-06; la transacción de la redención es una sola.
 - **Endpoints extra (login, catálogo):** el enunciado limita a dos. Los tokens de sesión simulada se emitirán con una herramienta de línea de comandos.
@@ -423,3 +480,7 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 - Aplicar las migraciones como paso de despliegue (EF migration bundle) en vez de al arrancar (D-09).
 - Las credenciales desde un gestor de secretos en vez de variables de entorno (D-12).
 - k6 contra la API en compose, para medir con la red real y con carga sostenida (D-34).
+- Endpoint de catálogo vigente por centro, para no desplegar el cliente cuando cambia el catálogo (D-39).
+- Pruebas de punta a punta en navegador (Playwright) en Chrome, Edge y Firefox, y axe con contraste en un navegador real.
+- Limpieza diaria de claves de idempotencia vencidas y conciliación nocturna de lotes (RIESGOS R-06, R-11).
+- Servicio `web` en docker-compose (hoy el front corre con `npm run dev`).

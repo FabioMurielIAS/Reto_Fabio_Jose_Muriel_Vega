@@ -84,3 +84,17 @@ tools/EmitirToken/         emisor de tokens de la sesión simulada
 ```
 
 Es un monolito modular con vertical slices: cada caso de uso vive en su carpeta (endpoint, validación, datos y respuesta).
+
+## Pantalla de la tableta (`web/`, React + Vite + TypeScript)
+
+```bash
+docker compose up -d db
+dotnet run --project src/Lumina.Api      # API en Development en :5125 (expone /dev/sesion solo en Development)
+cd web && npm install && npm run dev     # http://localhost:5173 (proxy a la API: sin CORS)
+```
+
+Ingresa como asesora (por ejemplo `AS-20418`) o como auxiliar del centro. Pruebas del cliente, con la revisión automática de accesibilidad (axe) incluida:
+
+```bash
+cd web && npm test
+```
