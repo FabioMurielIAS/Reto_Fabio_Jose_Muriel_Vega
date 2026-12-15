@@ -54,6 +54,7 @@ public sealed class ConsultarSaldoTests(PostgresFixture postgres)
             ["asesora", "disponible", "en_transito", "por_vencer", "redenciones_recientes", "calculado_en"],
             json.EnumerateObject().Select(p => p.Name));
         Assert.Equal("AS-10233", json.GetProperty("asesora").GetString());
+        Assert.True(r.Headers.CacheControl?.NoStore, "La respuesta con datos de la asesora no debe quedar en caché (tableta compartida).");
         Assert.Equal(2100, json.GetProperty("disponible").GetInt32());
         Assert.Equal("2026-11-19T08:12:00-05:00", json.GetProperty("calculado_en").GetString());
 

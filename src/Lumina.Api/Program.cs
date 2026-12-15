@@ -44,6 +44,18 @@ if (app.Environment.IsDevelopment())
     });
 }
 
+// Tableta compartida (Ley 1581): ninguna respuesta de la API con datos de la asesora queda en la caché del navegador.
+app.Use((contexto, siguiente) =>
+{
+    if (contexto.Request.Path.StartsWithSegments("/api"))
+    {
+        contexto.Response.Headers.CacheControl = "no-store";
+        contexto.Response.Headers.Pragma = "no-cache";
+    }
+
+    return siguiente();
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 
