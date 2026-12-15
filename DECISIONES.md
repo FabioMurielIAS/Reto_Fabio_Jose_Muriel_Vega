@@ -7,7 +7,7 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: <hora> 
 | S-01 | Un lote vence al final del minuto de cierre: es válido hasta el domingo a las 23:59:59-05:00 inclusive y está vencido desde el lunes a las 00:00. | El calendario dice "cierre domingo 23:59" y la siguiente campaña empieza el lunes a las 00:00. Así no queda ningún hueco entre campañas. | Cambia el borde de la prueba de vencimiento. |
 | S-02 | Un lote está disponible desde el abono + 48 h exactas, inclusive. | El glosario dice "48 horas después de su abono". Tomo el instante exacto, sin redondear al día. | Cambia el borde de la prueba de tránsito. |
 | S-03 | Si dos lotes vencen a la vez, primero se consume el de abono más antiguo y, si siguen empatados, el de menor código. | El enunciado no define el desempate y la salida (`consumos`) debe ser determinista. | Solo cambia el orden de `consumos`. |
-| S-04 | Orden de verificación del POST: 401 → 403 → 400 → idempotencia → `ASESORA_INACTIVA` → `SIN_EXISTENCIAS` → `SALDO_INSUFICIENTE`. | Va de lo más barato y general (sesión, forma) a lo más caro y específico (saldo). Es coherente con S4: tiene saldo, pero no hay unidades. | Cambia el código que se devuelve cuando hay varias fallas a la vez. |
+| S-04 | Orden de verificación del POST: 401 → 403 → 400 de forma (cuerpo y clave) → idempotencia → 400 de catálogo (premio no vigente en el centro) → `ASESORA_INACTIVA` → `SIN_EXISTENCIAS` → `SALDO_INSUFICIENTE`. | Va de lo más barato y general (sesión, forma) a lo más caro y específico (saldo). Es coherente con S4: tiene saldo, pero no hay unidades. | Cambia el código que se devuelve cuando hay varias fallas a la vez. |
 | S-05 | Las redenciones anteriores se cargan aplicando el mismo consumo por vencimiento en su fecha, sin validar actividad ni existencias. L-1 queda con 200 puntos, que vencen el 8 de noviembre. | 4.1 no dice de qué lotes salieron y el catálogo de C-16 no se carga. Uso la misma regla que en producción. | Si soporte trae los consumos reales, se cargan esos. |
 | S-06 | La redención por línea telefónica se guarda con `centro: null`. | La línea no es un centro de servicio, e inventar un código de centro ensuciaría la regla de visibilidad por centro. | Usar un centro ficticio, por ejemplo `LINEA`. |
 | S-07 | Solo se guarda la respuesta 201 asociada a la clave de idempotencia, en la misma transacción. Un 409 no deja rastro. | Guardar el 409 obligaría a escribir fuera de la transacción que se revierte. Un reintento se reevalúa y nunca duplica. | Habría que persistir los 409 aparte. |
@@ -295,6 +295,101 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: <hora> 
 - **Por qué:** una sola fuente de reglas. Para que la semilla no se valide a sí misma, las pruebas verifican valores literales (L-1 = 200, RD-000001/000002, 7.470 puntos).
 - **Consecuencias y trade-offs:** la semilla corre al arrancar si la base está vacía. En producción real los datos vendrían de los sistemas de facturación.
 - **Dónde se ve:** `src/Lumina.Api/Infraestructura/Semilla.cs`, `tests/Lumina.Api.Tests/Datos/DatosInicialesTests.cs`.
+
+### D-25 Puerto `IRedencionesRecientes`: inversión de dependencias entre módulos
+- **Tema:** arquitectura
+- **Contexto:** el GET (módulo Puntos) devuelve `redenciones_recientes`, que son del módulo Redenciones, y Redenciones ya depende de Puntos (reglas de consumo). Una referencia directa crearía un ciclo.
+- **Alternativas consideradas:**
+  - **Mover el slice del GET a Redenciones:** el saldo es de Puntos, así que quedaría en el módulo equivocado.
+  - **SQL directo de Puntos sobre la tabla `redencion`:** rompe la frontera, porque Puntos conocería el esquema de otro módulo.
+  - **Un evento o una proyección:** es excesivo para una lectura síncrona.
+  - **Un puerto definido por el consumidor:** Puntos declara `IRedencionesRecientes` y Redenciones lo implementa y lo registra.
+- **Decisión:** el puerto. El contrato `RedencionContrato` vive en el núcleo compartido porque lo emiten dos endpoints.
+- **Por qué:** las dependencias van en una sola dirección (Redenciones → Puntos) y el compilador impide el ciclo.
+- **Consecuencias y trade-offs:** una interfaz más. El host debe registrar los dos módulos (ya lo hace `ModulosRegistrados`).
+- **Dónde se ve:** `src/Modulos/Lumina.Puntos/ConsultarSaldo/IRedencionesRecientes.cs`, `src/Modulos/Lumina.Redenciones/Consultas/RedencionesRecientes.cs`.
+
+### D-26 Validación del POST sobre el JSON crudo (`JsonElement`)
+- **Tema:** diseño
+- **Contexto:** el contrato exige un 400 `{errores:[{campo, mensaje}]}` que diga qué corregir, también para `"cantidad": "2"` o `1.5`.
+- **Alternativas consideradas:**
+  - **Enlace de datos a un DTO con DataAnnotations:** `"2"` falla antes de validar y produce un 400 genérico sin el campo.
+  - **FluentValidation:** es una dependencia más y no evita ese fallo de enlace.
+  - **Leer `JsonElement` y validar tipo y rango por campo.**
+- **Decisión:** la tercera, y además reportando todos los errores a la vez. El 400 de catálogo (premio que no está vigente en el centro) se valida contra la base, dentro del flujo.
+- **Por qué:** mensajes accionables para una población mayor de 55 años, con las mismas reglas que replicará el cliente (Parte 2).
+- **Consecuencias y trade-offs:** el documento OpenAPI declara el cuerpo con `.Accepts<RedimirCuerpo>`, porque no se infiere del parámetro.
+- **Dónde se ve:** `src/Modulos/Lumina.Redenciones/Redimir/SolicitudRedencion.cs`.
+
+### D-27 Concurrencia: READ COMMITTED con candados en orden fijo
+- **Tema:** rendimiento
+- **Contexto:** con 40 tabletas a la vez, no puede haber doble gasto de puntos ni de unidades (sección 6). El POST debe tener p95 ≤ 500 ms.
+- **Alternativas consideradas:**
+  - **SERIALIZABLE:** es correcto, pero aborta transacciones ante conflictos y obliga a reintentar en el servidor. Los 409 se vuelven difíciles de explicar.
+  - **Bloqueo optimista con versión (`xmin`):** genera más conflictos en el pico de 8 a 11, que concentra el 60 % de 9.000 redenciones.
+  - **READ COMMITTED con candados explícitos:**
+    1. PK de `idempotencia` con `INSERT … ON CONFLICT`: un reenvío simultáneo espera al primero.
+    2. `SELECT … FOR UPDATE` sobre la asesora: sus lotes no se gastan dos veces.
+    3. `UPDATE … WHERE existencias >= :cant`: PostgreSQL reevalúa la condición después de obtener el candado de la fila.
+- **Decisión:** la tercera, con el orden fijo idempotencia → asesora → premio para que no haya deadlocks.
+- **Por qué:** cada candado protege exactamente un recurso disputado. Las asesoras distintas no se bloquean entre sí, salvo por el mismo premio.
+- **Consecuencias y trade-offs:** un premio muy demandado serializa sus redenciones en esa fila, pero la transacción dura pocos milisegundos. Las pruebas de carrera lo cubren (última unidad, mismos puntos, cinco reenvíos simultáneos).
+- **Dónde se ve:** `src/Modulos/Lumina.Redenciones/Redimir/RedimirHandler.cs`, `tests/Lumina.Api.Tests/Redimir/RedimirTests.cs`.
+
+### D-28 El 400 de catálogo va después de la idempotencia
+- **Tema:** diseño
+- **Contexto:** la primera versión de S-04 ponía todos los 400 antes de la idempotencia.
+- **Alternativas consideradas:**
+  - **Todo el 400 primero:** si la tableta reenvía una redención confirmada justo después del cierre de campaña (domingo 23:59 → lunes), el premio ya no es "vigente" y recibiría 400 en lugar de la respuesta 201 original. Eso rompe la promesa de idempotencia.
+  - **Separar la validación:** forma (tipos y rangos) → idempotencia → catálogo (contra la base).
+- **Decisión:** separar.
+- **Por qué:** un reenvío con la misma clave siempre devuelve lo que ya pasó, sin importar cambios posteriores del catálogo.
+- **Consecuencias y trade-offs:** el supuesto S-04 y la spec se ajustan a este orden.
+- **Dónde se ve:** `RedimirHandler.ManejarAsync`, pasos 1 a 3.
+
+### D-29 Respuesta idempotente guardada como `text`, no como `jsonb`
+- **Tema:** datos
+- **Contexto:** la prueba del reenvío simultáneo falló. PostgreSQL normaliza `jsonb` (reordena claves y cambia espacios), y el reenvío devolvía el mismo contenido con otros bytes y otro orden de campos.
+- **Alternativas consideradas:**
+  - **`jsonb` y volver a serializar al leer:** agrega complejidad y no garantiza bytes idénticos.
+  - **`text` con el cuerpo exacto que se envió.**
+- **Decisión:** `text`. La migración `Inicial` se corrigió en su lugar porque nunca se había aplicado en un entorno compartido; si ya estuviera aplicada, habría sido una migración nueva.
+- **Por qué:** idempotencia significa la misma respuesta, byte a byte.
+- **Consecuencias y trade-offs:** no se puede consultar dentro del JSON con operadores `jsonb`, y no hace falta.
+- **Dónde se ve:** `src/Modulos/Lumina.Redenciones/Datos/Configuraciones.cs`.
+
+### D-30 Sesión simulada con JWT HS256, y cómo entraría la identidad corporativa
+- **Tema:** seguridad
+- **Contexto:** la sección 6 pide una sesión simulada y explicar cómo entraría la identidad corporativa.
+- **Alternativas consideradas:**
+  - **Cabeceras falsas (`X-Usuario`):** no ejercitan el pipeline real de autenticación.
+  - **Un endpoint de login:** el contrato limita la API a dos endpoints.
+  - **JWT HS256 validado por `JwtBearer`**, con emisor, audiencia, expiración y algoritmo fijados, y emitido por una herramienta de línea de comandos.
+- **Decisión:** JWT HS256 (`sub`, `rol`, `centro`, `exp`) y `tools/EmitirToken`. El rol y el centro salen del token, nunca del cuerpo ni de la URL (S-12).
+- **Identidad corporativa:** se cambia la configuración de `JwtBearer` a `Authority` del proveedor OIDC (por ejemplo Entra ID), que valida con la clave pública (RS256). `rol` y `centro` llegarían como claims o app roles del proveedor. Los endpoints y las políticas no cambian.
+- **Por qué:** se prueba el pipeline real de autenticación, que es el mismo que usará producción.
+- **Consecuencias y trade-offs:** el secreto HS256 es simétrico y debe tener al menos 32 bytes (la API valida esto al arrancar). Con un proveedor real, la API ya no tendría secreto.
+- **Dónde se ve:** `src/Lumina.Compartido/Seguridad/SesionSimulada.cs`, `tools/EmitirToken/`.
+
+### D-31 Errores 500 genéricos y dependencia vulnerable fijada
+- **Tema:** seguridad
+- **Contexto:** un 500 no debe filtrar trazas ni datos (Ley 1581). Además, `JwtBearer` trae de forma transitiva `Microsoft.Bcl.Cryptography` 10.0.2, con una vulnerabilidad alta (GHSA-jhxf-6qff-p2jg).
+- **Alternativas consideradas:**
+  - **Errores:** la página de excepciones de desarrollo, o `UseExceptionHandler` + `ProblemDetails`.
+  - **Vulnerabilidad:** ignorar el aviso, o fijar la transitiva con `CentralPackageTransitivePinningEnabled`.
+- **Decisión:** `ProblemDetails` genérico y la transitiva fijada en 10.0.16.
+- **Por qué:** la compilación queda sin avisos de seguridad y un 500 no expone nada. Hay una prueba que comprueba que el mensaje interno no sale en la respuesta.
+- **Consecuencias y trade-offs:** subir `JwtBearer` en el futuro obliga a revisar la versión fijada.
+- **Dónde se ve:** `src/Lumina.Api/Program.cs`, `Directory.Packages.props`.
+
+### D-32 "Ahora" truncado al segundo
+- **Tema:** diseño
+- **Contexto:** el reloj del sistema tiene precisión de 100 ns, PostgreSQL de microsegundos, y el contrato muestra `2026-11-19T08:14:00-05:00`.
+- **Alternativas consideradas:** usar el instante con fracciones (salidas con decimales y diferencias de precisión con la base) o truncarlo al segundo.
+- **Decisión:** `HoraColombia.AhoraAlSegundo` en los dos endpoints.
+- **Por qué:** el segundo es la precisión del negocio (S-01) y las fechas salen limpias y comparables.
+- **Consecuencias y trade-offs:** dos redenciones de la misma asesora en el mismo segundo tienen la misma `fecha_hora`. El orden se desempata por id.
+- **Dónde se ve:** `src/Lumina.Compartido/Tiempo/HoraColombia.cs`.
 
 ## Lo que dejé fuera y por qué
 - **Un DbContext por módulo:** ver D-06; la transacción de la redención es una sola.
