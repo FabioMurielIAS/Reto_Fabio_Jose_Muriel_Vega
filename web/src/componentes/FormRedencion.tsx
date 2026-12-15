@@ -2,6 +2,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { redimir, type Redencion } from "../api";
 import { CATALOGO } from "../catalogo";
 import { formatoPuntos } from "../formato";
+import { Icono } from "./Icono";
 import { CANTIDAD_MAXIMA, CANTIDAD_MINIMA, validarRedencion, type ErrorCampo } from "../validacion";
 
 interface Props {
@@ -34,6 +35,13 @@ export function FormRedencion({ token, disponible, alRegistrar, alVencerSesion }
   const cantidadNumero = Number(cantidad);
   const total = elegido && Number.isInteger(cantidadNumero) ? elegido.puntos * cantidadNumero : null;
   const errorDe = (campo: string) => errores.find((e) => e.campo === campo)?.mensaje;
+  const cantidadValida = Number.isInteger(cantidadNumero);
+
+  /** Botones − / + para la tableta: siempre dejan la cantidad dentro del rango permitido. */
+  function ajustarCantidad(delta: number) {
+    const base = cantidadValida ? cantidadNumero : CANTIDAD_MINIMA;
+    setCantidad(String(Math.min(CANTIDAD_MAXIMA, Math.max(CANTIDAD_MINIMA, base + delta))));
+  }
 
   async function enviar(intento: Intento) {
     setEnviando(true);
@@ -77,7 +85,7 @@ export function FormRedencion({ token, disponible, alRegistrar, alVencerSesion }
 
   return (
     <section aria-labelledby={`${id}-titulo`} className="tarjeta">
-      <h2 id={`${id}-titulo`}>Redimir un premio</h2>
+      <h2 id={`${id}-titulo`}><Icono nombre="regalo" />Redimir un premio</h2>
       <form onSubmit={alEnviar} noValidate>
         <fieldset disabled={enviando || incierto !== null}>
           <label htmlFor={`${id}-premio`}>Premio</label>
@@ -99,6 +107,11 @@ export function FormRedencion({ token, disponible, alRegistrar, alVencerSesion }
           {errorDe("premio") && <p id={`${id}-premio-error`} className="error">{errorDe("premio")}</p>}
 
           <label htmlFor={`${id}-cantidad`}>Cantidad (de {CANTIDAD_MINIMA} a {CANTIDAD_MAXIMA})</label>
+          <div className="paso">
+          <button type="button" className="paso-boton" aria-label="Quitar una unidad"
+            onClick={() => ajustarCantidad(-1)} disabled={cantidadValida && cantidadNumero <= CANTIDAD_MINIMA}>
+            <Icono nombre="menos" />
+          </button>
           <input
             id={`${id}-cantidad`}
             ref={cantidadRef}
@@ -112,19 +125,25 @@ export function FormRedencion({ token, disponible, alRegistrar, alVencerSesion }
             aria-invalid={errorDe("cantidad") ? true : undefined}
             aria-describedby={errorDe("cantidad") ? `${id}-cantidad-error` : undefined}
           />
+          <button type="button" className="paso-boton" aria-label="Agregar una unidad"
+            onClick={() => ajustarCantidad(1)} disabled={cantidadValida && cantidadNumero >= CANTIDAD_MAXIMA}>
+            <Icono nombre="mas" />
+          </button>
+          </div>
           {errorDe("cantidad") && <p id={`${id}-cantidad-error`} className="error">{errorDe("cantidad")}</p>}
 
-          <p aria-live="polite">
+          <p aria-live="polite" className="total">
             Total: <strong>{total !== null ? formatoPuntos(total) : "elige premio y cantidad"}</strong>
-            {total !== null && disponible !== null && total > disponible && " (más de lo que tienes disponible)"}
+            {total !== null && disponible !== null && total > disponible && <span className="excede"> (más de lo que tienes disponible)</span>}
           </p>
 
-          <button type="submit">{enviando ? "Registrando…" : "Redimir"}</button>
+          <button type="submit" className="boton-principal">{enviando ? "Registrando…" : "Redimir"}</button>
         </fieldset>
       </form>
 
       {incierto && (
         <div role="alert" className="aviso-error">
+          <Icono nombre="alerta" />
           <p>No pudimos confirmar si tu redención quedó registrada. Pulsa Reintentar: no se registrará dos veces.</p>
           <button type="button" onClick={() => void enviar(incierto)} disabled={enviando}>Reintentar</button>
         </div>
@@ -133,10 +152,12 @@ export function FormRedencion({ token, disponible, alRegistrar, alVencerSesion }
 
       {registrada && (
         <div ref={resultadoRef} tabIndex={-1} role="status" className="exito">
-          <h3>¡Redención registrada!</h3>
-          <p>Número de redención: <strong>{registrada.id}</strong></p>
-          <p>Puntos usados: <strong>{formatoPuntos(registrada.puntos)}</strong></p>
-          <p>Saldo restante: <strong>{formatoPuntos(registrada.saldo_disponible)}</strong></p>
+          <h3><Icono nombre="ok" />¡Redención registrada!</h3>
+          <dl className="resumen">
+            <div><dt>Número de redención</dt><dd><strong>{registrada.id}</strong></dd></div>
+            <div><dt>Puntos usados</dt><dd><strong>{formatoPuntos(registrada.puntos)}</strong></dd></div>
+            <div><dt>Saldo restante</dt><dd><strong>{formatoPuntos(registrada.saldo_disponible)}</strong></dd></div>
+          </dl>
         </div>
       )}
     </section>
