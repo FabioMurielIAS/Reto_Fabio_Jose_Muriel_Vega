@@ -62,9 +62,16 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 - **Contexto:** cada endpoint tiene su validación, su consulta y su forma de respuesta. Un desarrollador junior debe poder extender el corte sin ayuda (GUIA-EXTENSION).
 - **Alternativas consideradas:**
   - **Clean Architecture en capas horizontales (Api, Application, Domain, Infrastructure):** un cambio toca cuatro proyectos, y para dos casos de uso es mucha ceremonia (interfaces de repositorio, mappers).
+  - **Hexagonal completa (puertos y adaptadores en todo):** aísla el dominio de la infraestructura, pero aquí el riesgo principal está en la concurrencia, que vive en SQL (`ON CONFLICT`, `FOR UPDATE`, `UPDATE` condicional, D-27). Ponerle un puerto a la base escondería justo lo que hay que revisar, y se probaría contra simulaciones en vez de PostgreSQL real.
+  - **DDD táctico completo (agregados, repositorios, eventos de dominio):** el dominio tiene reglas de tiempo y de consumo, no un ciclo de vida rico de entidades. Un agregado "Asesora" con sus lotes cargaría toda la historia en memoria, que es justo el problema del incidente (D-43).
   - **Vertical slices:** todo lo de un caso de uso vive en una carpeta: endpoint, validación, acceso a datos y respuesta.
 - **Decisión:** slices `ConsultarSaldo/` (en Puntos) y `Redimir/` (en Redenciones). Las reglas de negocio puras viven en `Puntos/Dominio/`, sin HTTP ni EF, y las reutilizan el slice de redención y la semilla.
 - **Por qué:** el cambio de C-18 (máximo de unidades por asesora) toca un solo slice (`Redimir`) más su tabla, lo que hace la guía de extensión corta y localizada.
+- **No es "slices en vez de DDD y hexagonal": tomo de cada uno lo que paga en este contexto:**
+  - **De DDD, la parte estratégica:** los módulos Puntos y Redenciones son contextos delimitados, y el código usa el lenguaje del negocio (lote, consumo, campaña vigente, asesora activa). La parte táctica solo donde está la complejidad: reglas puras e inmutables (`Campana`, `Calendario`, `PlanificadorConsumo`, `ReglaActividad`, D-19), probadas sin base de datos.
+  - **De hexagonal, puertos solo en las fronteras reales:** `TimeProvider` (el reloj, D-15), `IRedencionesRecientes` (entre módulos, D-25) e `IPuntoDeFalla` (para probar la atomicidad). La base no lleva puerto, a propósito (D-40).
+  - **Regla de dependencias:** que Puntos no conozca a Redenciones lo imponen las referencias entre proyectos: no compilaría. Que `Dominio/` no use HTTP ni EF es una convención del módulo, que hoy se cumple. Si el equipo crece, la volvería obligatoria con una prueba de arquitectura (por ejemplo NetArchTest) o con un proyecto `Lumina.Puntos.Dominio` sin esas dependencias.
+- **Cuándo lo cambiaría:** si el dominio creciera en ciclo de vida (por ejemplo, redenciones que se aprueban, se despachan y se devuelven), introduciría agregados con invariantes propias dentro del módulo afectado, sin reorganizar los demás.
 - **Consecuencias y trade-offs:** puede haber algo de duplicación entre slices. Lo acepto frente a abstracciones prematuras. Lo que sí se comparte (reglas de dominio) está en un único lugar.
 - **Dónde se ve:** `src/Modulos/Lumina.Puntos/PuntosModulo.cs` y `src/Modulos/Lumina.Redenciones/RedencionesModulo.cs` (comentarios con la estructura).
 
@@ -537,7 +544,7 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 | Área | Probado (automático) | No probado y por qué |
 |---|---|---|
 | Dominio | 34 unitarias: vencimientos, bordes de 48 h y de cierre, FEFO con desempates, actividad | — |
-| API | 42 de integración contra PostgreSQL real: guion S1 a S7, 400, 401, 403, 404, idempotencia y 24 h, carreras, falla a mitad de la transacción, inmutabilidad, `no-store` | Carga sostenida durante horas: no hubo tiempo (k6 queda pendiente) |
+| API | 46 de integración contra PostgreSQL real: guion S1 a S7, 400 (incluidos premio con formato inválido y campos repetidos), 401, 403, 404, idempotencia y 24 h, carreras, falla a mitad de la transacción, inmutabilidad, `no-store` | Carga sostenida durante horas: no hubo tiempo (k6 queda pendiente) |
 | Rendimiento | GET con 3.000 movimientos: p95 ≈ 8 ms. POST con 40 concurrentes sobre el mismo premio: p95 ≈ 162 ms | La red y el gateway reales (la medición es dentro del proceso, D-34) |
 | Cliente | 24 pruebas: validación igual a la del servidor, idempotencia en el reintento, errores asociados a su campo, error de saldo sin 0, cierre a los 60 s sin dejar datos, vista del auxiliar | Pruebas en dispositivos reales (tableta Android, Edge, Firefox) |
 | Accesibilidad | axe sin violaciones en ingreso y en la pantalla de la asesora | Contraste de color: jsdom no calcula estilos, así que la regla está apagada en la prueba (la paleta se eligió con contraste AA). Tampoco se probó con un lector de pantalla real. |
