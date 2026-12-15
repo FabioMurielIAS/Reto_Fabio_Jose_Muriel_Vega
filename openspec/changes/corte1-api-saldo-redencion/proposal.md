@@ -35,7 +35,7 @@ El 16 de noviembre de 2026 varias asesoras vieron 0 puntos en las tabletas de CS
 | S-01 | Un lote vence al final del minuto de cierre: es válido hasta `domingo 23:59:59-05:00` inclusive y vencido desde el lunes 00:00. | Cambia el borde de la prueba de vencimiento. |
 | S-02 | Un lote está disponible desde `abonado + 48 h` exactas, inclusive. | Cambia el borde de la prueba de tránsito. |
 | S-03 | Si dos lotes vencen a la vez, se consume primero el de abono más antiguo y, si siguen empatados, el de menor código. | Solo cambia el orden de `consumos`. |
-| S-04 | Orden de verificación del POST: 401 → 403 → 400 (cuerpo y clave) → idempotencia → `ASESORA_INACTIVA` → `SIN_EXISTENCIAS` → `SALDO_INSUFICIENTE`. | Cambia el código que se devuelve cuando hay más de una falla a la vez. |
+| S-04 | Orden de verificación del POST: 401 → 403 → 400 (forma del cuerpo y clave) → idempotencia → 400 (premio fuera del catálogo vigente) → `ASESORA_INACTIVA` → `SIN_EXISTENCIAS` → `SALDO_INSUFICIENTE`. *(Sincronizado: el catálogo se movió después de la idempotencia al implementar, D-28.)* | Cambia el código que se devuelve cuando hay más de una falla a la vez. |
 | S-05 | Las redenciones anteriores se cargan aplicando el mismo consumo por vencimiento en su fecha, sin validar actividad ni existencias (catálogo de C-16 no cargado). Resultado: L-1 queda con 200 puntos, que vencen el 8 de noviembre. | Si soporte trae los consumos reales, se cargan esos. |
 | S-06 | La redención por línea telefónica se guarda con `centro: null`. | Usar un centro ficticio, por ejemplo `LINEA`. |
 | S-07 | Solo se guarda la respuesta 201 asociada a la clave de idempotencia, en la misma transacción. Un 409 no deja rastro y un reintento se vuelve a evaluar. | Habría que persistir también los 409 fuera de la transacción revertida. |
@@ -45,10 +45,11 @@ El 16 de noviembre de 2026 varias asesoras vieron 0 puntos en las tabletas de CS
 | S-11 | El id de la redención es legible y secuencial (`RD-000001`), porque la pantalla lo muestra como "número de redención". | Usar un UUID. |
 | S-12 | La asesora y el auxiliar se identifican por el token. El cuerpo del POST no lleva asesora, así que nadie puede redimir por otra. | — |
 | S-13 | Stack aprobado: .NET 10 (SDK 10.0.405 de la máquina) con ASP.NET Core y EF Core 10, PostgreSQL 17 en Docker y React para la Parte 2. | Si no fuera aprobado, se cambia el adaptador o el lenguaje; las reglas y las specs no cambian. |
+| S-14 | *(Agregado al implementar.)* Si la última campaña facturada es la campaña en curso, la asesora se considera activa. | Sería inactiva hasta que cierre la campaña en curso; ninguna asesora de los datos cae en este caso. |
 
 ## Impact
 
 - El repositorio está vacío: este corte crea la solución .NET (API y pruebas), el esquema y la semilla, `docker-compose.yml` (con `db` y `api`; `web` se suma en la Parte 2) y el README.
-- Dependencias de ejecución: el .NET 10 SDK y Docker en marcha. Las pruebas levantan PostgreSQL con Testcontainers y la medición de rendimiento usa k6 en un contenedor.
+- Dependencias de ejecución: el .NET 10 SDK y Docker en marcha. Las pruebas levantan PostgreSQL con Testcontainers. La medición de rendimiento se hizo como prueba xUnit en vez de k6, por tiempo (D-34).
 - Las APIs nuevas son exactamente las dos del contrato 4.2; no se agregan más.
-- DECISIONES.md recibirá los supuestos S-01 a S-13 y las decisiones del diseño.
+- DECISIONES.md recibe los supuestos S-01 a S-14 y las decisiones del diseño.

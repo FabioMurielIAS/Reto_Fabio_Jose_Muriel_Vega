@@ -50,11 +50,15 @@ Los puntos de la redención (`puntos por unidad × cantidad`) SHALL ser ≤ al s
 - **THEN** recibe 409 `SALDO_INSUFICIENTE`
 
 ### Requirement: Orden de verificación
-Ante varias fallas a la vez, SHALL reportarse la primera en este orden: 401, 403, 400, idempotencia, `ASESORA_INACTIVA`, `SIN_EXISTENCIAS`, `SALDO_INSUFICIENTE`.
+Ante varias fallas a la vez, SHALL reportarse la primera en este orden: 401, 403, 400 de forma (cuerpo y clave), idempotencia, 400 de premio fuera del catálogo vigente, `ASESORA_INACTIVA`, `SIN_EXISTENCIAS`, `SALDO_INSUFICIENTE`.
 
 #### Scenario: Inactiva y sin existencias
 - **WHEN** una asesora inactiva pide un premio sin existencias
 - **THEN** recibe 409 `ASESORA_INACTIVA`
+
+#### Scenario: Reenvío después del cambio de campaña
+- **WHEN** una redención exitosa se reenvía con la misma clave, dentro de 24 h, cuando su premio ya no está en el catálogo vigente
+- **THEN** recibe la misma respuesta 201 original y no un 400 de catálogo
 
 ### Requirement: Consumo de lotes por vencimiento
 La redención SHALL consumir puntos de los lotes disponibles, empezando por el de `vence` más próximo (sin importar el orden de abono ni el código del lote), y SHALL tomar de cada lote lo necesario hasta cubrir el total. Ante un empate en `vence`, va primero el abono más antiguo y luego el menor código.

@@ -50,17 +50,22 @@ Entorno de la máquina: .NET SDK 10.0.405 (predeterminado), Docker 29 con motor 
 - **Transacción explícita** con `Database.BeginTransactionAsync()`. No se activa la estrategia de reintentos de Npgsql, porque es incompatible con transacciones abiertas por el usuario si no se envuelven, y un reintento automático a mitad de la redención es justo lo que no se quiere.
 - **Alternativa: Dapper con SQL.** Es más explícito, pero hay que mantener el mapeo y las migraciones a mano. Se descartó por preferencia del equipo.
 
-### D3. Estructura de la solución
+### D3. Estructura de la solución: monolito modular con vertical slices
+> **Sincronizado con la implementación:** la versión inicial de este diseño proponía capas horizontales (`Lumina.Dominio` y `Lumina.Datos`). Antes de implementar se cambió a un proyecto por módulo, con slices verticales (DECISIONES D-03 a D-06).
+
 ```
-src/Lumina.Api/          Program.cs, Endpoints/, Auth/, Validacion/
-src/Lumina.Dominio/      funciones puras, sin dependencias
-src/Lumina.Datos/        DbContext, entidades, migraciones, Semilla
-tests/Lumina.Dominio.Tests/
-tests/Lumina.Api.Tests/  WebApplicationFactory + Testcontainers
-tools/EmitirToken/       CLI de tokens de sesión simulada
-perf/                    script k6 y semilla sintética
-docker-compose.yml, Dockerfile (multi-stage, sdk:10.0 → aspnet:10.0)
+src/Lumina.Api/                    host: Program, Swagger, /health, migraciones, Semilla, ModulosRegistrados
+src/Lumina.Compartido/             núcleo: LuminaDbContext único, IModulo, sesión simulada, RedencionContrato, HoraColombia
+src/Modulos/Lumina.Puntos/         Dominio/ (reglas puras) · Datos/ · ConsultarSaldo/ (slice GET + puerto IRedencionesRecientes)
+src/Modulos/Lumina.Redenciones/    Datos/ · Redimir/ (slice POST) · Consultas/ (implementa el puerto de Puntos)
+tests/Lumina.Puntos.Tests/         unitarias del dominio, sin Docker
+tests/Lumina.Api.Tests/            WebApplicationFactory + Testcontainers (incluye Rendimiento/)
+tools/EmitirToken/                 CLI de tokens de sesión simulada
+docker-compose.yml, src/Lumina.Api/Dockerfile (multi-stage, sdk:10.0 → aspnet:10.0, usuario sin root)
 ```
+- Redenciones depende de la API pública de Puntos, nunca al revés. Puntos define el puerto `IRedencionesRecientes` y Redenciones lo implementa (D-25).
+- Un solo `DbContext`: cada módulo aporta sus `IEntityTypeConfiguration` a través de `IModulo` (D-06).
+
 El dominio no conoce HTTP ni EF. Sus funciones puras son:
 - `VencimientoDe(campanaOrigen, calendario)`: cierre de la campaña con `orden + 6`. Falla si el calendario no la contiene.
 - `EstadoLote(lote, ahora)`: `EnTransito` si `ahora < disponible_desde`; `Vencido` si `ahora > vence`; `Disponible` en otro caso.
@@ -79,24 +84,33 @@ Los instantes son `timestamptz`. Npgsql exige `DateTimeOffset` en UTC al escribi
 | `lote` | codigo PK, asesora, campana_origen, puntos, restante, abonado_en, disponible_desde, vence | `CHECK 0 <= restante <= puntos`; índice `(asesora, vence)` |
 | `redencion` | id PK (`'RD-' \|\| lpad(nextval(seq), 6, '0')`), asesora, centro NULL, canal, premio, cantidad, puntos, saldo_disponible, fecha_hora | índice `(asesora, fecha_hora DESC)`; trigger PL/pgSQL que impide UPDATE y DELETE |
 | `consumo` | (redencion_id, lote) PK, puntos, vence | trigger que impide UPDATE y DELETE |
-| `idempotencia` | (asesora, clave) PK, hash_cuerpo, respuesta_json jsonb NULL, creada_en | — |
+| `idempotencia` | (asesora, clave) PK, hash_cuerpo, respuesta_json **text** NULL, creada_en | `text` y no `jsonb`: `jsonb` reordena las claves y el reenvío debe ser idéntico byte a byte (hallado por la prueba de reenvíos simultáneos, D-29) |
 
 - Los CHECK se declaran con `HasCheckConstraint`, la secuencia con `HasSequence` y los triggers con `migrationBuilder.Sql` en la migración `Inicial`.
 - Al arrancar se ejecuta `Database.MigrateAsync()` y luego la semilla si la base está vacía.
 - **Alternativa: `EnsureCreated`.** Se descartó porque no deja historia de esquema para la extensión de C-18.
 
 ### D5. Flujo del POST, todo en una transacción
-1. Fuera de la transacción: autenticar (401), verificar el rol (403), validar el cuerpo y la clave (400), calcular `hash = SHA-256(JSON canónico {premio, cantidad})` y resolver la campaña vigente con `TimeProvider`.
+> **Sincronizado con la implementación:** dos cambios respecto de la primera versión, ambos encontrados al implementar y medir.
+> - El 400 de catálogo va después de la idempotencia (D-28).
+> - El descuento de existencias pasó al final de la transacción (D-33): la medición con 40 tabletas concurrentes dio un p95 de 598 ms y con el cambio bajó a 162 ms.
+
+1. Fuera de la transacción: autenticar (401), verificar el rol (403), validar la **forma** del cuerpo y la clave (400) y calcular `hash = SHA-256(JSON canónico {premio, cantidad})`. "Ahora" sale de `TimeProvider`, truncado al segundo.
 2. `BEGIN` (READ COMMITTED).
-3. `INSERT INTO idempotencia (asesora, clave, hash_cuerpo, creada_en) VALUES (…) ON CONFLICT DO NOTHING`.
-   - Si no inserta ninguna fila, la clave ya existe: se lee. Si tiene menos de 24 h y el mismo hash → `ROLLBACK` y se devuelve `respuesta_json`. Si tiene otro hash → 400. Si tiene 24 h o más, se borra y se vuelve a insertar.
-   - Si otra transacción insertó la misma clave y no ha terminado, este `INSERT` **espera** a que termine. Así, dos reenvíos simultáneos nunca generan dos redenciones.
-4. `SELECT … FROM asesora WHERE codigo = :a FOR UPDATE`. Serializa las redenciones de la misma asesora, de modo que sus lotes no se leen ni se gastan dos veces.
-5. Si `EsActiva` es falso → `ROLLBACK`, 409 `ASESORA_INACTIVA`.
-6. `ExecuteUpdateAsync`: `existencias = existencias - :cant WHERE campana=:vig AND centro=:centro AND premio=:p AND existencias >= :cant`. Si afecta 0 filas → `ROLLBACK`, 409 `SIN_EXISTENCIAS`. En READ COMMITTED, PostgreSQL reevalúa el `WHERE` después de esperar el candado de la fila, así que dos asesoras no pueden llevarse la misma unidad.
-7. Cargar los lotes de la asesora (con seguimiento) y aplicar `PlanConsumo`. Si es `Insuficiente` → `ROLLBACK`, 409 `SALDO_INSUFICIENTE`.
-8. Descontar `restante` en los lotes y agregar la redención con sus consumos. `SaveChangesAsync`, y luego actualizar `idempotencia.respuesta_json` con la respuesta 201.
-9. `COMMIT`. Ante cualquier excepción, `ROLLBACK` y 500 sin cambios (incluida la fila de idempotencia, que desaparece).
+3. `INSERT INTO idempotencia … ON CONFLICT DO NOTHING`.
+   - Si no inserta ninguna fila, la clave ya existe y se lee. Si tiene menos de 24 h y el mismo hash → se devuelve `respuesta_json` tal cual. Si tiene otro hash → 400 en `Idempotency-Key`. Si tiene 24 h o más, se borra y se vuelve a insertar.
+   - Si otra transacción insertó la misma clave y no ha terminado, este `INSERT` **espera** a que termine.
+4. `SELECT … FROM asesora WHERE codigo = :a FOR UPDATE`, el candado por asesora.
+5. Catálogo de la campaña vigente en el centro de la sesión. Si el premio no está → 400 en `premio`. Va después de la idempotencia para que un reenvío posterior al cierre de campaña siga devolviendo la respuesta original.
+6. Si `EsActiva` es falso → 409 `ASESORA_INACTIVA`.
+7. Verificación de existencias **sin candado**, con la lectura del paso 5. Si no alcanzan → 409 `SIN_EXISTENCIAS`.
+8. Cargar los lotes de la asesora y aplicar `PlanConsumo`. Si es `Insuficiente` → 409 `SALDO_INSUFICIENTE`.
+9. Descontar `restante` en los lotes, agregar la redención con sus consumos (`SaveChangesAsync`) y guardar `respuesta_json`.
+10. **Último paso:** `UPDATE premio_centro SET existencias = existencias - :cant WHERE … AND existencias >= :cant`.
+    - Si afecta 0 filas, otra tableta se llevó la unidad: 409 `SIN_EXISTENCIAS` y `ROLLBACK` de todo.
+    - En READ COMMITTED, PostgreSQL reevalúa el `WHERE` después de obtener el candado de la fila.
+    - El candado de la fila más disputada dura solo este `UPDATE` y el `COMMIT`.
+11. `COMMIT`. Ante cualquier excepción, `ROLLBACK` y 500 genérico (`ProblemDetails`) sin cambios, incluida la fila de idempotencia.
 
 **Orden de candados fijo** (idempotencia → asesora → premio_centro): no hay deadlocks.
 
@@ -125,7 +139,7 @@ Hace dos consultas `AsNoTracking`: los lotes de la asesora con `restante > 0 AND
 ### D10. Estrategia de pruebas
 - **Un solo comando:** `dotnet test`, con Docker en marcha. Testcontainers levanta `postgres:17-alpine` una vez por ejecución (colección compartida de xUnit).
 - **Base plantilla:** se crea `semilla`, se migra, se siembra, se limpia el pool (`NpgsqlConnection.ClearAllPools()`) y cada clase de prueba que necesita aislamiento crea `CREATE DATABASE t_<guid> TEMPLATE semilla`, que tarda milisegundos.
-- **Unitarias de dominio** (`Lumina.Dominio.Tests`, sin Docker): vencimientos de los 10 lotes, bordes de 48 h y del cierre (S-01, S-02), orden del consumo con desempate (S-03) y actividad con C-16, C-15 y C-14.
+- **Unitarias de dominio** (`Lumina.Puntos.Tests`, sin Docker): vencimientos de los 10 lotes, bordes de 48 h y del cierre (S-01, S-02), orden del consumo con desempate (S-03) y actividad con C-16, C-15 y C-14.
 - **Guion del 19 de noviembre** (`Secuencia19NovTests`):
   - Es **un solo `[Fact]`**, porque xUnit no garantiza el orden entre `[Fact]` separados.
   - Usa una base clonada una sola vez, sin reinicio, y un paso por solicitud (`await Paso("S1", …)`) con mensajes de fallo que nombran el paso.
@@ -136,11 +150,12 @@ Hace dos consultas `AsNoTracking`: los lotes de la asesora con `restante > 0 AND
   - Se intercalan GET de control: 08:12 (2100); después de S2 (300, `por_vencer` solo L-2); tras S7, 3 redenciones recientes.
   - Al final se verifica el "Estado final tras S7".
 - **Bordes**, cada uno con una base nueva desde la plantilla: 400 por campo (incluidos `"2"` y `1.5`), 401, 403, 404 por rol y centro, clave con otro cuerpo, clave con más de 24 h, tope de 10 recientes, y carreras con `Task.WhenAll` sobre el `HttpClient` de la fábrica.
-- **Falla a mitad de la transacción:** la interfaz `IPuntoDeFalla` es un no-op en producción y en la prueba se reemplaza con `ConfigureTestServices` para lanzar una excepción después del paso 6.
-- **Rendimiento:**
-  - `docker compose --profile perf run --rm k6` ejecuta `perf/saldo-y-redencion.js` contra la API en compose.
-  - Antes se carga `perf/semilla-perf.sql`: una asesora sintética con 3.000 movimientos equivalentes (120 lotes, la mayoría consumidos o vencidos, y alrededor de 1.200 redenciones con consumos).
-  - Los umbrales de k6 son `p(95)<300` para el GET y `p(95)<500` para el POST con 40 usuarios virtuales. k6 termina con código ≠ 0 si se superan.
+- **Falla a mitad de la transacción:** la interfaz `IPuntoDeFalla` es un no-op en producción y en la prueba se reemplaza con `ConfigureTestServices` para lanzar una excepción después del paso 10 (con el descuento de existencias ya hecho), el peor momento posible.
+- **Rendimiento** (sincronizado: se reemplazó k6 por una prueba dentro del proceso, por tiempo, D-34):
+  - `RendimientoTests` (`Categoria=Rendimiento`) corre con el mismo `dotnet test`.
+  - GET: una asesora sintética con 3.000 filas de historia (120 lotes, 1.440 redenciones y 1.440 consumos), 200 peticiones. Resultado: p95 ≈ 8 ms (umbral 300).
+  - POST: 40 tabletas concurrentes sobre el **mismo** premio (peor caso), con el pool de conexiones caliente. Resultado: p95 ≈ 162 ms (umbral 500).
+  - La prueba falla si se supera un umbral. k6 contra compose queda pendiente.
 
 ## Risks / Trade-offs
 

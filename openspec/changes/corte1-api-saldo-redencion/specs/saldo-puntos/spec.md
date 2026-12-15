@@ -86,6 +86,13 @@ Toda petición SHALL llevar `Authorization: Bearer <token>` de una sesión váli
 - **WHEN** se llama al GET sin cabecera Authorization
 - **THEN** responde 401
 
+### Requirement: Sin caché de datos personales
+Toda respuesta bajo `/api` SHALL llevar `Cache-Control: no-store`, para que la tableta compartida ni ningún intermediario guarden el saldo de una asesora (Ley 1581).
+
+#### Scenario: Cabecera en la consulta
+- **WHEN** una asesora consulta su saldo
+- **THEN** la respuesta lleva `Cache-Control: no-store`
+
 ### Requirement: Rendimiento de la consulta
 El GET SHALL tener p95 ≤ 300 ms para una asesora con el equivalente a 3.000 movimientos de historia. Su costo no MUST crecer con la historia completa de la asesora: solo con sus lotes vigentes y sus 10 redenciones más recientes.
 
