@@ -13,7 +13,8 @@ foreach (var modulo in modulos)
 }
 
 // Reloj inyectable: toda regla de negocio pregunta "qué hora es" a TimeProvider (las pruebas lo fijan).
-builder.Services.AddSingleton(TimeProvider.System);
+// En Development, Reloj:Inicio permite demostrar con los datos de 4.1 (ver README); si no, reloj del sistema.
+builder.Services.AddSingleton(RelojDeDemostracion.Elegir(builder.Configuration, builder.Environment));
 
 builder.Services.AgregarPersistencia();
 builder.Services.AgregarSesionSimulada(builder.Configuration);
