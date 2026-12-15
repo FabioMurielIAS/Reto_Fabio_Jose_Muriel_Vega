@@ -517,6 +517,21 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 - **Consecuencias y trade-offs:** el contraste lo verifiqué a mano (AA o mejor), no con axe en jsdom. Falta probar en una tableta física.
 - **Dónde se ve:** `web/src/estilos.css`, `web/src/componentes/Icono.tsx`.
 
+### D-43 Modelo de datos: el saldo sale de lo que queda en cada lote, no de recorrer la historia
+- **Tema:** datos
+- **Contexto:** la causa raíz del incidente (INCIDENTE.md) es que la v1 recalcula el saldo recorriendo todos los movimientos. El costo crece con la antigüedad de la asesora (unos 476 movimientos por año), y por encima de unos 2.340 movimientos se pasa de los 8 s del gateway.
+- **Alternativas consideradas:**
+  - Recalcular desde la historia, como la v1: es simple y siempre exacto, pero su costo crece sin límite. Es el incidente.
+  - Una tabla de saldo total por asesora: es rápida, pero no sabe qué parte vence ni qué está en tránsito, y no da trazabilidad por lote.
+  - Event sourcing con instantáneas: resuelve el costo, pero es demasiada maquinaria para dos endpoints.
+  - Guardar `restante` en cada lote y registrar los consumos de cada redención.
+- **Decisión:** cada lote guarda sus `puntos` y su `restante`. La redención descuenta `restante` y registra un `consumo` por lote (de qué lote, cuánto y cuándo vence). El GET lee solo los lotes vigentes de la asesora (índice `(asesora, vence)`) y sus 10 redenciones recientes.
+- **Por qué:** el costo del GET depende de los lotes vigentes, que son pocos (los puntos vencen en 6 campañas), y no de los años de historia. Se cumple el p95 ≤ 300 ms y la trazabilidad por lote que pide la sección 6.
+- **Consecuencias y trade-offs:**
+  - `restante` es un dato derivado que puede desviarse de la historia. Lo protegen el `CHECK 0 ≤ restante ≤ puntos`, los consumos inmutables (D-22) y una conciliación nocturna propuesta (R-06).
+  - El vencimiento no necesita una tarea que borre puntos: un lote vencido simplemente deja de contar (D-20).
+- **Dónde se ve:** `src/Modulos/Lumina.Puntos/Datos/Entidades.cs` (`LoteEntidad`), `ConsultarSaldo/ConsultarSaldoEndpoint.cs`, `Redimir/RedimirHandler.cs` (paso 7). La medición está en `tests/Lumina.Api.Tests/Rendimiento/RendimientoTests.cs`.
+
 ## Qué probé, qué no y por qué
 
 | Área | Probado (automático) | No probado y por qué |
@@ -528,11 +543,29 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 | Accesibilidad | axe sin violaciones en ingreso y en la pantalla de la asesora | Contraste de color: jsdom no calcula estilos, así que la regla está apagada en la prueba (la paleta se eligió con contraste AA). Tampoco se probó con un lector de pantalla real. |
 
 ## Lo que dejé fuera y por qué
-- **Un DbContext por módulo:** ver D-06; la transacción de la redención es una sola.
-- **Endpoints de negocio extra (login, catálogo):** el enunciado limita a dos. Los tokens de sesión simulada se emiten con `tools/EmitirToken` o con `/dev/sesion`, que solo existe en Development (D-39). `/health` es operativo, no de negocio (D-14).
-- **Patrón Repository sobre EF:** se descartó a propósito, ver D-40.
 
-## Si tuviera más tiempo
+**La carga real es pequeña, y eso guía todo lo de abajo.**
+- 9.000 redenciones por día, el 60 % entre las 8:00 y las 11:00: unas 5.400 en 3 horas, alrededor de **0,5 por segundo**.
+- 24 tabletas en total (6 centros × 4).
+- Lo medido: GET p95 ≈ 8 ms con 3.000 movimientos y POST p95 ≈ 162 ms con 40 concurrentes sobre el mismo premio (D-34).
+
+Un monolito con un PostgreSQL atiende esto con mucho margen. Todo lo siguiente lo descarté **a propósito**, no por falta de tiempo:
+
+| Lo que no hice | Por qué no aquí | Decisión |
+|---|---|---|
+| Microservicios | La redención lee y escribe lotes y existencias en una sola transacción; separarlos obliga a sagas justo donde el negocio exige consistencia fuerte. | D-03 |
+| MediatR o CQRS formal | Dos casos de uso; sería indirección sin beneficio. | D-21 |
+| Patrón Repository | El `DbContext` ya lo es, y ocultaría el SQL de los candados. | D-40 |
+| Un DbContext por módulo | La redención necesita una sola transacción. | D-06 |
+| Caché (Redis o en el cliente) del saldo | El GET ya mide ≈ 8 ms; una caché podría mostrar un saldo viejo después de redimir y guardaría datos personales (Ley 1581). | D-35 |
+| Colas o reservas asíncronas de existencias | Consistencia eventual que el negocio no pide, a 0,5 redenciones por segundo. | D-33 |
+| Recalcular el saldo desde la historia de movimientos | Es la causa del incidente. Se guarda lo que queda en cada lote y los consumos para la trazabilidad. | D-43 |
+| Librería de componentes de UI | Tres pantallas; CSS propio con variables. | D-42 |
+| Endpoints de negocio extra (login, catálogo) | El enunciado limita a dos. Los tokens se emiten con `tools/EmitirToken` o con `/dev/sesion`, que solo existe en Development (D-39). `/health` es operativo, no de negocio (D-14). | D-14, D-39 |
+| Modo sin conexión en la tableta | Redimir sin la base rompe la garantía de no gastar dos veces. | D-37 |
+| Nube, Kubernetes, identidad real | El enunciado no los espera; la identidad corporativa está explicada en D-30. | D-30 |
+
+## Si tuviera más tiempo (mismo alcance, deuda conocida)
 - Aplicar las migraciones como paso de despliegue (EF migration bundle) en vez de al arrancar (D-09).
 - Las credenciales desde un gestor de secretos en vez de variables de entorno (D-12).
 - k6 contra la API en compose, para medir con la red real y con carga sostenida (D-34).
@@ -540,3 +573,18 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 - Pruebas de punta a punta en navegador (Playwright) en Chrome, Edge y Firefox, y axe con contraste en un navegador real.
 - Limpieza diaria de claves de idempotencia vencidas y conciliación nocturna de lotes (RIESGOS R-06, R-11).
 - Servicio `web` en docker-compose (hoy el front corre con `npm run dev`).
+- Alertas sobre el p95 por endpoint y la tasa de 504, con OpenTelemetry (RIESGOS R-05).
+
+## A mayor escala: qué cambiaría y **cuándo**
+No lo construí antes de tiempo. Cada cambio tiene una señal medible que lo justificaría:
+
+| Si pasa esto | Haría esto | Por qué funciona |
+|---|---|---|
+| Más centros o tabletas, y la CPU de la API sube | Más instancias de la API detrás del balanceador | La API no guarda estado (JWT y nada en memoria), así que escala horizontal sin cambios. |
+| Las conexiones a PostgreSQL pasan del ~70 % del máximo | PgBouncer en modo transacción | Cada redención es una transacción corta (D-33). |
+| El GET supera los 300 ms de p95 | Primero índices y el plan de la consulta. Luego una réplica de lectura para el auxiliar, pero el GET de la asesora justo después de redimir sigue en la primaria | La asesora debe ver su propio descuento, y una réplica tiene retraso. |
+| La espera por candados de `premio_centro` crece (un premio nacional muy disputado) | Repartir las existencias de ese premio en varias filas y descontar de cualquiera con unidades | Reduce la fila caliente sin perder atomicidad (R-02). |
+| La tabla `idempotencia` crece sin control | Partición por día y borrar particiones de más de 24 h | Borrar una partición es instantáneo. |
+| Se integra el abono de puntos desde facturación | Eventos con *outbox* transaccional hacia el módulo Puntos | El abono no se pierde ni se duplica si el bus falla. |
+| Otro equipo necesita desplegar un módulo por su cuenta | Extraer ese módulo a un servicio | Los límites ya existen (`IModulo`, puerto `IRedencionesRecientes`, D-05 y D-25); se cambia una llamada en proceso por una por red. |
+| Se activa el máximo por asesora de C-18 | Seguir GUIA-EXTENSION.md | No cambia la arquitectura: una columna, una regla y una consulta dentro del mismo candado. |
