@@ -476,20 +476,25 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
   - Si un mismo acceso a datos se repite en varios slices, se extrae a una consulta del módulo, como `ConsultasPuntos`, no a un Repository genérico.
 - **Dónde se ve:** `src/Modulos/Lumina.Redenciones/Redimir/RedimirHandler.cs`, `src/Modulos/Lumina.Puntos/ConsultarSaldo/ConsultarSaldoEndpoint.cs`.
 
-### D-41 Proceso: guiado por specs con OpenSpec y asistencia de IA
+### D-41 Proceso: los escenarios del enunciado viven como pruebas ejecutables, no en un framework de specs
 - **Tema:** otro
-- **Contexto:** con 120 minutos y tres partes, hay que fijar qué se construye antes de escribir código, y poder revisar lo que genera la IA contra algo verificable.
-- **Alternativas consideradas:** codificar directo y documentar al final; specs informales en el README; OpenSpec (proposal, design, specs con escenarios y tasks).
+- **Contexto:** hay 120 minutos para tres partes. Hace falta fijar qué se construye antes de escribir código, y poder revisar lo que genera la IA contra algo verificable.
+- **Alternativas consideradas:**
+  - OpenSpec completo (proposal, design, specs y tasks). Lo empecé para el corte 1 (commit `c493e0e`).
+  - Codificar directo y documentar al final.
+  - Escenarios como pruebas ejecutables, más DECISIONES.md para supuestos y decisiones.
 - **Decisión:**
-  - Usar OpenSpec y escribir los escenarios del enunciado (S1 a S7 y los bordes) como requisitos antes de implementar.
-  - Usar la IA (Claude Code) como par para escribir código y pruebas. Las decisiones las tomé o las aprobé yo; las que delegué de forma explícita (por ejemplo S-14) quedaron registradas aquí para revisarlas y defenderlas.
-- **Por qué:** los escenarios de las specs se convirtieron casi uno a uno en pruebas automáticas, y las desviaciones quedaron visibles en vez de perderse.
-- **Qué pasó de verdad (sin maquillar):**
-  - **Corte 1 (API):** se especificó **antes** de implementar (commit `c493e0e`). Al implementar y medir aparecieron desviaciones: estructura modular (D-03 a D-06), catálogo después de la idempotencia (D-28), `text` en vez de `jsonb` (D-29), existencias al final (D-33) y medición con xUnit en vez de k6 (D-34). Se sincronizaron en el change y están marcadas como *Sincronizado*.
-  - **Corte 2 (pantalla):** por tiempo, se implementó primero y se especificó **después**. El change lo dice en su primera línea.
-  - **C-18:** change propuesto, sin implementar, alineado con GUIA-EXTENSION.md.
-- **Consecuencias y trade-offs:** escribir specs costó tiempo al principio, pero el guion del 19 de noviembre se escribió directo desde los escenarios y sus valores esperados no cambiaron (solo se ajustó el orden de un GET de control). Para la pantalla, especificar después da menos garantía de que la spec guió el diseño; por eso se declara.
-- **Dónde se ve:** `openspec/changes/` (`corte1-api-saldo-redencion`, `corte2-pantalla-tableta`, `c18-maximo-por-asesora`), validados con `openspec validate --all`.
+  - Escenarios como pruebas, más DECISIONES.md. Retiré OpenSpec del repositorio; queda en el historial de git.
+  - Los escenarios del enunciado son la especificación y están escritos como pruebas: el guion S1 a S7 es `Secuencia19NovTests`, y cada borde tiene una prueba con nombre en español que se lee como un requisito.
+  - Los supuestos (S-01 a S-14) y las decisiones van aquí.
+  - Uso la IA (Claude Code) como par para escribir código y pruebas. Las decisiones las tomé o las aprobé yo. Las que delegué de forma explícita, como S-14, quedaron registradas aquí para revisarlas y defenderlas.
+- **Por qué:**
+  - Con OpenSpec, cada hallazgo al implementar (D-28, D-29, D-33, D-34) exigía actualizar proposal, design, specs y tasks además del código. Ese tiempo no cabía en 120 minutos.
+  - Una prueba no se desincroniza en silencio: si el comportamiento cambia, falla. Un documento sí puede quedar desactualizado sin que nadie lo note.
+- **Consecuencias y trade-offs:**
+  - No hay un documento de diseño aparte: el diseño está en estas decisiones y en el código.
+  - En un equipo grande, o en un cambio que dure semanas, volvería a usar un flujo de specs como OpenSpec. La extensión de C-18 está especificada en GUIA-EXTENSION.md con sus escenarios de prueba.
+- **Dónde se ve:** `tests/`, `web/src/pruebas/`, este archivo y `./probar.sh` (un solo comando para todo).
 
 ### D-42 Diseño visual pensado para la tableta del centro
 - **Tema:** otro

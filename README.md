@@ -1,6 +1,6 @@
 # Lumina Puntos: saldo y redención (CS-PEI)
 
-Corte vertical de Puntos Lumina: API para consultar el saldo de una asesora y registrar la redención de un premio, con persistencia en PostgreSQL. Las decisiones están en [DECISIONES.md](DECISIONES.md) y la especificación en [openspec/](openspec/changes/corte1-api-saldo-redencion/).
+Corte vertical de Puntos Lumina: API para consultar el saldo de una asesora y registrar la redención de un premio, con persistencia en PostgreSQL. Las decisiones están en [DECISIONES.md](DECISIONES.md) y los escenarios del enunciado están escritos como pruebas automáticas (ver "Probar").
 
 ## Requisitos previos
 

@@ -113,7 +113,6 @@ Corre `dotnet test`: todo debe quedar en verde, incluido el guion del 19 de novi
 ## 6. Documentación (parte del "terminado")
 
 - [ ] Una entrada nueva en DECISIONES.md con las decisiones de la sección 0 y sus alternativas.
-- [ ] Un delta de spec en OpenSpec: requisito "Máximo por asesora" con los escenarios de la sección 4.
 - [ ] El contrato: `409.codigo` ahora puede ser también `MAXIMO_POR_ASESORA`. **Avisa a quien consuma la API**, porque es una extensión del contrato.
 - [ ] Commits pequeños: migración → regla y pruebas → slice y pruebas → cliente → documentación.
 
