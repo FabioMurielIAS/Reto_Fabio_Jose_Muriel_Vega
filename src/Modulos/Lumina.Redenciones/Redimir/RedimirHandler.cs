@@ -73,18 +73,13 @@ internal sealed class RedimirHandler(LuminaDbContext db, TimeProvider reloj, IPu
                 "No tienes pedidos facturados en las dos últimas campañas cerradas; acércate al auxiliar del centro.");
         }
 
-        // 5) Existencias: UPDATE condicional. En READ COMMITTED, PostgreSQL reevalúa el WHERE tras esperar el candado
-        //    de la fila, así que dos asesoras no pueden llevarse la misma unidad.
-        var descontadas = await db.Set<PremioCentroEntidad>()
-            .Where(p => p.Campana == premio.Campana && p.Centro == premio.Centro && p.Premio == premio.Premio && p.Existencias >= solicitud.Cantidad)
-            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Existencias, p => p.Existencias - solicitud.Cantidad), ct);
-        if (descontadas == 0)
+        // 5) Existencias: verificación previa SIN candado (lectura del paso 3). El descuento real y atómico es el último
+        //    paso antes del COMMIT, para no retener el candado de la fila del premio (la más disputada) durante toda la
+        //    transacción: con 40 tabletas sobre el mismo premio, retenerlo serializaba todo (p95 598 ms → ver D-33).
+        if (premio.Existencias < solicitud.Cantidad)
         {
-            return Resultados.Conflicto(CodigosConflicto.SinExistencias,
-                $"No quedan {solicitud.Cantidad} unidad(es) de {premio.Premio} en este centro; elige otro premio o una cantidad menor.");
+            return SinExistencias(premio.Premio, solicitud.Cantidad);
         }
-
-        puntoDeFalla.DespuesDeDescontarExistencias();
 
         // 6) Saldo y plan de consumo (primero el lote que vence antes). Los lotes están protegidos por el candado de la asesora.
         var puntos = premio.PuntosUnidad * solicitud.Cantidad;
@@ -124,6 +119,18 @@ internal sealed class RedimirHandler(LuminaDbContext db, TimeProvider reloj, IPu
         await db.Set<IdempotenciaEntidad>()
             .Where(i => i.Asesora == sesion.Usuario && i.Clave == clave)
             .ExecuteUpdateAsync(s => s.SetProperty(i => i.RespuestaJson, cuerpo), ct);
+
+        // 9) Descuento atómico de existencias, último antes del COMMIT. En READ COMMITTED, PostgreSQL reevalúa el WHERE
+        //    tras esperar el candado de la fila: si otra tableta se llevó la unidad, afecta 0 filas → ROLLBACK de todo.
+        var descontadas = await db.Set<PremioCentroEntidad>()
+            .Where(p => p.Campana == premio.Campana && p.Centro == premio.Centro && p.Premio == premio.Premio && p.Existencias >= solicitud.Cantidad)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Existencias, p => p.Existencias - solicitud.Cantidad), ct);
+        if (descontadas == 0)
+        {
+            return SinExistencias(premio.Premio, solicitud.Cantidad);
+        }
+
+        puntoDeFalla.DespuesDeDescontarExistencias();
 
         await tx.CommitAsync(ct);
         return Creada(cuerpo);
@@ -171,6 +178,10 @@ internal sealed class RedimirHandler(LuminaDbContext db, TimeProvider reloj, IPu
             """, ct);
         return filas == 1;
     }
+
+    private static IResult SinExistencias(string premio, int cantidad) =>
+        Resultados.Conflicto(CodigosConflicto.SinExistencias,
+            $"No quedan {cantidad} unidad(es) de {premio} en este centro; elige otro premio o una cantidad menor.");
 
     private static IResult Creada(string cuerpo) =>
         Results.Content(cuerpo, "application/json; charset=utf-8", statusCode: StatusCodes.Status201Created);
