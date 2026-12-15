@@ -1,0 +1,86 @@
+# Lumina Puntos: saldo y redención (CS-PEI)
+
+Corte vertical de Puntos Lumina: API para consultar el saldo de una asesora y registrar la redención de un premio, con persistencia en PostgreSQL. Las decisiones están en [DECISIONES.md](DECISIONES.md) y la especificación en [openspec/](openspec/changes/corte1-api-saldo-redencion/).
+
+## Requisitos previos
+
+- .NET SDK 10.0.405 o superior en la banda 10.0.4xx (ver `global.json`).
+- Docker en marcha (motor Linux). Lo usan la ejecución y las pruebas de integración (Testcontainers).
+
+## Instalar
+
+```bash
+dotnet restore
+dotnet tool restore          # dotnet-ef, para migraciones
+```
+
+## Ejecutar
+
+Todo en contenedores (API + PostgreSQL con volumen):
+
+```bash
+docker compose up -d --build
+# Swagger:  http://localhost:8080/swagger
+# Salud:    http://localhost:8080/health
+```
+
+Para desarrollo: la base en Docker y la API local.
+
+```bash
+docker compose up -d db
+dotnet run --project src/Lumina.Api      # http://localhost:5125/swagger
+```
+
+Al arrancar, la API aplica las migraciones y carga los datos de la sección 4.1 si la base está vacía. Para empezar de cero: `docker compose down -v`.
+
+### Sesión simulada (tokens)
+
+No hay endpoint de login. Los tokens se emiten con:
+
+```bash
+dotnet run --project tools/EmitirToken -- AS-10233 ASESORA CS-PEI
+dotnet run --project tools/EmitirToken -- AUX-PEI-01 AUXILIAR_CENTRO CS-PEI
+```
+
+En Swagger, pulsa **Authorize** y pega el token.
+
+Ejemplo con curl:
+
+```bash
+TOKEN=$(dotnet run --project tools/EmitirToken -- AS-10233 ASESORA CS-PEI)
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/asesoras/AS-10233/puntos
+curl -X POST http://localhost:8080/api/v1/redenciones \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 3f2b8c1e-9d4a-4f6b-8e2a-1c5d7e9f0a3b" \
+  -d '{"premio":"PR-205","cantidad":2}'
+```
+
+La API usa el reloj real. Con la fecha de hoy, los saldos no coinciden con el escenario del 19 de noviembre, que se reproduce en las pruebas con un reloj fijado.
+
+## Probar (un solo comando)
+
+```bash
+dotnet test
+```
+
+- `tests/Lumina.Puntos.Tests`: reglas puras del dominio (vencimiento, tránsito, consumo, actividad). No necesitan Docker.
+- `tests/Lumina.Api.Tests`: la API real contra PostgreSQL real (Testcontainers), con:
+  - el guion S1 a S7 del 19 de noviembre;
+  - bordes: 400, 401, 403, 404, idempotencia y 24 h;
+  - carreras de concurrencia;
+  - una falla inyectada a mitad de la transacción;
+  - inmutabilidad y restricciones de la base;
+  - la medición de rendimiento del GET.
+
+## Estructura
+
+```
+src/Lumina.Api/            host: Program, Swagger, salud, migraciones, semilla
+src/Lumina.Compartido/     núcleo: DbContext único, IModulo, sesión simulada, contrato Redencion, hora de Colombia
+src/Modulos/Lumina.Puntos/       Dominio/ (reglas puras) · Datos/ · ConsultarSaldo/ (slice GET)
+src/Modulos/Lumina.Redenciones/  Datos/ · Redimir/ (slice POST) · Consultas/
+tests/                     pruebas unitarias y de integración
+tools/EmitirToken/         emisor de tokens de la sesión simulada
+```
+
+Es un monolito modular con vertical slices: cada caso de uso vive en su carpeta (endpoint, validación, datos y respuesta).

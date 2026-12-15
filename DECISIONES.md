@@ -1,5 +1,5 @@
 # Registro de decisiones — DS-FS-20261119-ohe7
-Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: <hora> · Fin: <hora>
+Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 · Fin: <hora>
 
 ## Supuestos
 | # | Supuesto | Por qué lo asumí | Qué cambiaría si es falso |
@@ -391,6 +391,29 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: <hora> 
 - **Consecuencias y trade-offs:** dos redenciones de la misma asesora en el mismo segundo tienen la misma `fecha_hora`. El orden se desempata por id.
 - **Dónde se ve:** `src/Lumina.Compartido/Tiempo/HoraColombia.cs`.
 
+### D-33 El descuento de existencias es el último paso antes del COMMIT (hallazgo de la medición)
+- **Tema:** rendimiento
+- **Contexto:** la primera medición del POST con 40 tabletas concurrentes sobre el mismo premio dio un p95 de **598 ms** (umbral 500). El `UPDATE` de existencias se hacía en el paso 5 y el candado de esa fila, la más disputada, se mantenía durante el plan, los INSERT y el COMMIT. Las 40 redenciones hacían fila.
+- **Alternativas consideradas:**
+  - **Subir el umbral o "es el entorno":** no; es un problema de diseño.
+  - **Reservas de stock asíncronas o una cola:** complejidad y consistencia eventual que el negocio no pide.
+  - **Mover el `UPDATE … WHERE existencias >= :cant` al final**, con una verificación previa sin candado para respetar el orden de errores de S-04.
+- **Decisión:** la tercera. Si otra tableta ganó la unidad entre la verificación y el `UPDATE`, este afecta 0 filas → 409 `SIN_EXISTENCIAS` y ROLLBACK de todo. La garantía se mantiene: la prueba de carrera por la última unidad sigue en verde.
+- **Por qué:** el candado de la fila caliente pasa de durar toda la transacción a durar solo el `UPDATE` + COMMIT. Resultado: **p95 de 598 a 162 ms** con 40 concurrentes. La medición también calienta el pool de conexiones, como en producción.
+- **Consecuencias y trade-offs:** en una carrera perdida se descartan los cálculos de la transacción (barato). Regla general que queda: **el recurso más disputado se bloquea al final y por el menor tiempo posible.**
+- **Dónde se ve:** `RedimirHandler.cs` (pasos 5 y 9), `tests/Lumina.Api.Tests/Rendimiento/RendimientoTests.cs`.
+
+### D-34 Medición de rendimiento como prueba automática dentro del proceso
+- **Tema:** pruebas
+- **Contexto:** la sección 7 pide medir el endpoint más exigido. El tiempo de la prueba es limitado.
+- **Alternativas consideradas:**
+  - **k6 contra la API en compose:** incluye la red real, pero es otra herramienta y otra semilla que mantener.
+  - **Una prueba xUnit** con `TestServer` y PostgreSQL real, que falla si se supera el umbral.
+- **Decisión:** la prueba xUnit (`Categoria=Rendimiento`). El GET se mide con una asesora con 3.000 filas de historia (120 lotes, 1.440 redenciones y 1.440 consumos): p95 ≈ 8 ms. El POST se mide con 40 concurrentes sobre el mismo premio, el peor caso: p95 ≈ 162 ms.
+- **Por qué:** corre con el mismo `dotnet test` y, como prueba de regresión, detecta si alguien vuelve a recorrer la historia.
+- **Consecuencias y trade-offs:** no mide la red ni el gateway. k6 contra compose queda en "Si tuviera más tiempo".
+- **Dónde se ve:** `tests/Lumina.Api.Tests/Rendimiento/RendimientoTests.cs`.
+
 ## Lo que dejé fuera y por qué
 - **Un DbContext por módulo:** ver D-06; la transacción de la redención es una sola.
 - **Endpoints extra (login, catálogo):** el enunciado limita a dos. Los tokens de sesión simulada se emitirán con una herramienta de línea de comandos.
@@ -399,3 +422,4 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: <hora> 
 ## Si tuviera más tiempo
 - Aplicar las migraciones como paso de despliegue (EF migration bundle) en vez de al arrancar (D-09).
 - Las credenciales desde un gestor de secretos en vez de variables de entorno (D-12).
+- k6 contra la API en compose, para medir con la red real y con carga sostenida (D-34).
