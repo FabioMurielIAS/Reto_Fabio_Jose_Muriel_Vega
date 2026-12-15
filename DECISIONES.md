@@ -461,6 +461,36 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 - **Consecuencias y trade-offs:** cambiar el catálogo exige desplegar el cliente. Lo correcto a futuro es un endpoint de catálogo, que queda en "Si tuviera más tiempo".
 - **Dónde se ve:** `web/src/catalogo.ts`, `src/Lumina.Api/Infraestructura/SesionDesarrollo.cs`.
 
+### D-40 Sin patrón Repository: los slices usan el `DbContext` directamente
+- **Tema:** arquitectura
+- **Contexto:** hay que decidir si se agrega una capa `IXxxRepository` sobre EF Core.
+- **Alternativas consideradas:** Repository genérico (`IRepository<T>`); un Repository por agregado; el `DbContext` directo en cada slice.
+- **Decisión:** el `DbContext` directo en cada slice, con consultas compartidas solo donde se repiten (`ConsultasPuntos.CargarCalendarioAsync`).
+- **Por qué:**
+  - El `DbContext` ya es una unidad de trabajo y cada `DbSet` ya es un repositorio. Una capa encima duplica esa abstracción.
+  - La parte crítica de la redención es SQL explícito: `INSERT … ON CONFLICT`, `SELECT … FOR UPDATE` y el `UPDATE` condicional, en un orden fijo de candados. Un Repository escondería justo lo que hay que revisar, o terminaría con métodos a la medida de un solo caso.
+  - Con vertical slices, cada slice es dueño de su acceso a datos; no hay otro consumidor que reutilice esos métodos.
+  - Las pruebas corren contra PostgreSQL real (Testcontainers), así que no hace falta una interfaz para simular la base: un mock no probaría los candados.
+- **Consecuencias y trade-offs:**
+  - Cambiar de ORM tocaría cada slice. Es poco probable, y el cambio quedaría contenido por módulo.
+  - Si un mismo acceso a datos se repite en varios slices, se extrae a una consulta del módulo, como `ConsultasPuntos`, no a un Repository genérico.
+- **Dónde se ve:** `src/Modulos/Lumina.Redenciones/Redimir/RedimirHandler.cs`, `src/Modulos/Lumina.Puntos/ConsultarSaldo/ConsultarSaldoEndpoint.cs`.
+
+### D-41 Proceso: guiado por specs con OpenSpec y asistencia de IA
+- **Tema:** otro
+- **Contexto:** con 120 minutos y tres partes, hay que fijar qué se construye antes de escribir código, y poder revisar lo que genera la IA contra algo verificable.
+- **Alternativas consideradas:** codificar directo y documentar al final; specs informales en el README; OpenSpec (proposal, design, specs con escenarios y tasks).
+- **Decisión:**
+  - Usar OpenSpec y escribir los escenarios del enunciado (S1 a S7 y los bordes) como requisitos antes de implementar.
+  - Usar la IA (Claude Code) como par para escribir código y pruebas. Las decisiones las tomé o las aprobé yo; las que delegué de forma explícita (por ejemplo S-14) quedaron registradas aquí para revisarlas y defenderlas.
+- **Por qué:** los escenarios de las specs se convirtieron casi uno a uno en pruebas automáticas, y las desviaciones quedaron visibles en vez de perderse.
+- **Qué pasó de verdad (sin maquillar):**
+  - **Corte 1 (API):** se especificó **antes** de implementar (commit `c493e0e`). Al implementar y medir aparecieron desviaciones: estructura modular (D-03 a D-06), catálogo después de la idempotencia (D-28), `text` en vez de `jsonb` (D-29), existencias al final (D-33) y medición con xUnit en vez de k6 (D-34). Se sincronizaron en el change y están marcadas como *Sincronizado*.
+  - **Corte 2 (pantalla):** por tiempo, se implementó primero y se especificó **después**. El change lo dice en su primera línea.
+  - **C-18:** change propuesto, sin implementar, alineado con GUIA-EXTENSION.md.
+- **Consecuencias y trade-offs:** escribir specs costó tiempo al principio, pero el guion del 19 de noviembre se escribió directo desde los escenarios y sus valores esperados no cambiaron (solo se ajustó el orden de un GET de control). Para la pantalla, especificar después da menos garantía de que la spec guió el diseño; por eso se declara.
+- **Dónde se ve:** `openspec/changes/` (`corte1-api-saldo-redencion`, `corte2-pantalla-tableta`, `c18-maximo-por-asesora`), validados con `openspec validate --all`.
+
 ## Qué probé, qué no y por qué
 
 | Área | Probado (automático) | No probado y por qué |
@@ -474,7 +504,7 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
 ## Lo que dejé fuera y por qué
 - **Un DbContext por módulo:** ver D-06; la transacción de la redención es una sola.
 - **Endpoints extra (login, catálogo):** el enunciado limita a dos. Los tokens de sesión simulada se emitirán con una herramienta de línea de comandos.
-- **Patrón Repository sobre EF:** pendiente de decisión del equipo; por ahora los slices usan el DbContext directamente.
+- **Patrón Repository sobre EF:** se descartó a propósito, ver D-40.
 
 ## Si tuviera más tiempo
 - Aplicar las migraciones como paso de despliegue (EF migration bundle) en vez de al arrancar (D-09).
