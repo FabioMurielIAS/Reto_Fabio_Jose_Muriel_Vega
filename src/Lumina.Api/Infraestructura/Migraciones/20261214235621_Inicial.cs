@@ -36,7 +36,7 @@ namespace Lumina.Api.Infraestructura.Migraciones
                     asesora = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: false),
                     clave = table.Column<Guid>(type: "uuid", nullable: false),
                     hash_cuerpo = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
-                    respuesta_json = table.Column<string>(type: "jsonb", nullable: true),
+                    respuesta_json = table.Column<string>(type: "text", nullable: true),
                     creada_en = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)
                 },
                 constraints: table =>

@@ -73,7 +73,8 @@ internal sealed class IdempotenciaConfiguracion : IEntityTypeConfiguration<Idemp
         b.HasKey(i => new { i.Asesora, i.Clave });
         b.Property(i => i.Asesora).HasMaxLength(16);
         b.Property(i => i.HashCuerpo).HasMaxLength(64);
-        b.Property(i => i.RespuestaJson).HasColumnType("jsonb");
+        // text y no jsonb: jsonb normaliza (reordena claves, cambia espacios) y el reenvío debe devolver la respuesta byte a byte.
+        b.Property(i => i.RespuestaJson).HasColumnType("text");
     }
 }
 

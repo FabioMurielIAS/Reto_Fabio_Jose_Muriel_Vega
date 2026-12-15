@@ -193,7 +193,7 @@ namespace Lumina.Api.Infraestructura.Migraciones
                         .HasColumnName("hash_cuerpo");
 
                     b.Property<string>("RespuestaJson")
-                        .HasColumnType("jsonb")
+                        .HasColumnType("text")
                         .HasColumnName("respuesta_json");
 
                     b.HasKey("Asesora", "Clave")
