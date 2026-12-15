@@ -1,5 +1,5 @@
 # Registro de decisiones — DS-FS-20261119-ohe7
-Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 · Fin: 19:20
+Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 · Fin: 19:49
 
 ## Supuestos
 | # | Supuesto | Por qué lo asumí | Qué cambiaría si es falso |
@@ -198,8 +198,10 @@ Inicio: 2026-12-14 18:01 (hora de Colombia, UTC-5) · Fin de la Parte 1: 19:10 �
   - **`TimeProvider` + `FakeTimeProvider`:** es estándar.
 - **Decisión:** `TimeProvider` registrado como singleton. Ninguna regla usa `now()` de PostgreSQL. `HoraColombia` aplica un desfase fijo de -05:00.
 - **Por qué:** Colombia no tiene horario de verano, así que no hace falta una base de zonas horarias. En la base todo va en UTC (`timestamptz`) y en el contrato se expone con -05:00.
-- **Consecuencias y trade-offs:** si la empresa operara en otro país, habría que usar zonas IANA.
-- **Dónde se ve:** `src/Lumina.Compartido/Tiempo/HoraColombia.cs`, `tests/Lumina.Puntos.Tests/HoraColombiaTests.cs`.
+- **Consecuencias y trade-offs:**
+  - Si la empresa operara en otro país, habría que usar zonas IANA.
+  - **Reloj de demostración:** los datos de 4.1 son del 19 de noviembre (C-17); con el reloj real, el catálogo vigente es otro y la tableta no podría redimir. En **Development**, `Reloj:Inicio` hace que la API arranque en esa fecha y avance en tiempo real. Fuera de Development se ignora y siempre se usa el reloj del sistema.
+- **Dónde se ve:** `src/Lumina.Compartido/Tiempo/HoraColombia.cs`, `src/Lumina.Api/Infraestructura/RelojDeDemostracion.cs`, `tests/Lumina.Puntos.Tests/HoraColombiaTests.cs`.
 
 ### D-16 JSON en snake_case global
 - **Tema:** diseño
