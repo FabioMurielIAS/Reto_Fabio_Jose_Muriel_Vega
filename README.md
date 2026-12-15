@@ -59,9 +59,14 @@ La API usa el reloj real. Con la fecha de hoy, los saldos no coinciden con el es
 
 ## Probar (un solo comando)
 
+Todo (dominio, API y cliente web), con Docker en marcha:
+
 ```bash
-dotnet test
+./probar.sh        # Linux/macOS/Git Bash
+.\probar.ps1       # Windows PowerShell
 ```
+
+Solo el backend: `dotnet test`. Solo el cliente: `npm --prefix web test`.
 
 - `tests/Lumina.Puntos.Tests`: reglas puras del dominio (vencimiento, tránsito, consumo, actividad). No necesitan Docker.
 - `tests/Lumina.Api.Tests`: la API real contra PostgreSQL real (Testcontainers), con:
